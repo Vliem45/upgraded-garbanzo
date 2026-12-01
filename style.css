@@ -236,3 +236,11 @@
 /* v0.12.8: compact cavalry placeholders and smithy research cards */
 .pk-emoji-unit{font-size:26px;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;vertical-align:middle}
 .pk-unit-title{display:flex;align-items:center;gap:8px}
+
+/* v0.12.9d: consistent separators and accurate variable field layouts */
+.pk-new-infantry>hr,.pk-residence-oases>hr{border:0;border-top:1px solid #baa77d;margin:18px 0;}
+.pk-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 10px;}
+.pk-field-tile{position:relative;overflow:hidden;padding:0;border:2px solid #a79870;border-radius:12px;background:#334a36;color:#fff0bd;aspect-ratio:1.35;}
+.pk-field-tile img{width:100%;height:100%;object-fit:cover;display:block;}
+.pk-field-tile span{position:absolute;bottom:6px;left:5px;right:5px;padding:5px 3px;background:#273d2de8;border-radius:8px;font-size:12px;font-weight:700;}
+.pk-field-village{display:block;width:calc(100% - 20px);margin:10px;}

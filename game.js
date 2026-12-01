@@ -1,7 +1,7 @@
 /* Project Kingdom — game rules and data. Visual presentation lives in style.css. */
 'use strict';
 const KEY='project-kingdom-save-v01';
-const PK_APP_VERSION='0.12.9c'; // Kolonisatie en meerdere dorpen.
+const PK_APP_VERSION='0.12.9d'; // Kolonisatie en meerdere dorpen.
 const PK_VERSION_ENDPOINT='version.json';
 const TYPES={
   wood:{name:'Houthakker',resource:'Hout',icon:'🌲',field:'wood',base:[10,25,25,15]},
@@ -145,6 +145,8 @@ const COLONIST_TRAIN_MS=3600000;
 const COLONIST_SPEED=5;
 const colonistPrerequisites=()=> (state.buildings.residence||0)>=10&&(state.buildings.academy||0)>=15&&(state.buildings.main||0)>=15;
 const residenceSlots=()=> (state.buildings.residence||0)>=20?2:(state.buildings.residence||0)>=10?1:0;
+// usedSlots includes expeditions already underway, so do not count them twice.
+const colonistTrainingSpace=()=>Math.max(0,3*(residenceSlots()-state.colonists.usedSlots)-state.colonists.count-state.colonists.training.length);
 const colonistTrainMs=()=>Math.max(1000,Math.round(COLONIST_TRAIN_MS*speedFactor(state.buildings.residence||1)));
 
 function initResearch(){
@@ -290,7 +292,7 @@ function advanceExpeditions(time){
  state.army.expeditions=active;
 }
 const availableCap=r=>storageCap(state.buildings[r==='crop'?'granary':'warehouse']||0);
-function perHour(r){const base=25+state.fields.filter(f=>f.type===r).reduce((n,f)=>n+(YIELD[f.level]||Math.round(405*Math.pow(1.5,f.level-10))),0);return base*(1+oasisBonus(r))}
+function perHour(r){const base=25+state.fields.filter(f=>f.type===r).reduce((n,f)=>n+(YIELD[f.level]??Math.round(405*Math.pow(1.5,f.level-10))),0);return base*(1+oasisBonus(r))}
 // Advance idle settlements without advancing global wildlife a second time.
 function tickInactiveVillages(t){
  const keys=VILLAGE_KEYS,active=villageSnapshot(),originalId=state.activeVillageId;
@@ -306,7 +308,7 @@ function tickInactiveVillages(t){
    if(state.research.queue?.end>start)end=Math.min(end,state.research.queue.end);
    if(!Number.isFinite(end)||end<=start)break;
    applyResourceInterval(start,end);start=end;
-   if(state.queue?.end<=end){const q=state.queue;if(q.kind==='field')state.fields[q.id].level++;else if(q.kind==='building')state.buildings[q.id]=(state.buildings[q.id]||0)+1;state.queue=null;}
+   if(state.queue?.end<=end){const q=state.queue;if(q.kind==='field')state.fields[q.id].level=Math.min(20,state.fields[q.id].level+1);else if(q.kind==='building')state.buildings[q.id]=Math.min(20,(state.buildings[q.id]||0)+1);state.queue=null;}
    resolveArmyTraining(end);resolveResearch(end);resolveSmithyResearch(end);advanceExpeditions(end);
   }
   advanceExpeditions(t);resolveArmyTraining(t);resolveResearch(t);resolveSmithyResearch(t);
@@ -315,7 +317,18 @@ function tickInactiveVillages(t){
  }
  for(const k of keys)state[k]=active[k];state.activeVillageId=originalId;
 }
+function normalizeLevelCaps(v){
+ for(const f of v.fields||[])if(f.level>20)f.level=20;
+ for(const k of Object.keys(v.buildings||{}))if(v.buildings[k]>20)v.buildings[k]=20;
+ // A previously paid invalid upgrade is cancelled; restore cost up to storage capacity.
+ const q=v.queue;
+ if(q&&((q.kind==='field'&&v.fields[q.id]?.level>=20)||(q.kind==='building'&&v.buildings[q.id]>=20))){
+  const cost=q.kind==='field'?price(v.fields[q.id].type,20):buildingPrice(q.id,21);
+  RES.forEach((r,i)=>{const cap=storageCap(v.buildings[r==='crop'?'granary':'warehouse']||0);v.stock[r]=Math.max(v.stock[r],Math.min(cap,v.stock[r]+cost[i]));});v.queue=null;
+ }
+}
 function update(){
+ normalizeLevelCaps(state);for(const v of state.otherVillages)normalizeLevelCaps(v);
  const t=now();initWorld();initScouts();initResearch();initOases();
  initSmithyResearch();
  let cursor=Math.min(t,state.last||t),safety=0;
@@ -340,14 +353,14 @@ function update(){
   advanceExpeditions(cursor);resolveMissions(cursor);
   if(state.queue&&state.queue.end<=cursor){
    const q=state.queue;
-   if(q.kind==='field')state.fields[q.id].level++;
-   if(q.kind==='building')state.buildings[q.id]=(state.buildings[q.id]||0)+1;
+   if(q.kind==='field')state.fields[q.id].level=Math.min(20,state.fields[q.id].level+1);
+   if(q.kind==='building')state.buildings[q.id]=Math.min(20,(state.buildings[q.id]||0)+1);
    state.queue=null;
   }
   resolveArmyTraining(cursor);resolveResearch(cursor);resolveSmithyResearch(cursor);
  }
  // Legacy saves may have timers ending before their saved last-update timestamp.
- if(state.queue&&state.queue.end<=t){const q=state.queue;if(q.kind==='field')state.fields[q.id].level++;if(q.kind==='building')state.buildings[q.id]=(state.buildings[q.id]||0)+1;state.queue=null;}
+ if(state.queue&&state.queue.end<=t){const q=state.queue;if(q.kind==='field')state.fields[q.id].level=Math.min(20,state.fields[q.id].level+1);if(q.kind==='building')state.buildings[q.id]=Math.min(20,(state.buildings[q.id]||0)+1);state.queue=null;}
  resolveArmyTraining(t);resolveResearch(t);advanceExpeditions(t);resolveMissions(t);
  state.last=t;state.economyV127a=true;resolveColonies(t);tickInactiveVillages(t);save();
 }
@@ -372,7 +385,8 @@ const buildingPrice=(id,lvl)=>BLD[id].base.map(c=>Math.ceil(c*Math.pow(1.3,Math.
 const enough=c=>RES.every((r,i)=>state.stock[r]>=c[i]);
 function startBuild(kind,id,cost,next){
   update();
-  if(state.queue||!enough(cost)||next>20)return;
+  const current=kind==='field'?state.fields[id]?.level:kind==='building'?state.buildings[id]:undefined;
+  if(!Number.isInteger(current)||current>=20||next!==current+1||state.queue||!enough(cost)||next>20)return;
   RES.forEach((r,i)=>state.stock[r]-=cost[i]);
   state.queue={kind,id,next,start:now(),end:now()+buildDuration(next)};
   save();
@@ -403,11 +417,16 @@ const LAND_PLOTS=[
  {id:9,x:85,y:75,w:28,h:16}
 ];
 function renderFields(){
+  const standardTypes=['wood','crop','iron','crop','clay','crop','wood','iron','crop','clay'];
+  const pools=Object.fromEntries(RES.map(r=>[r,state.fields.filter(f=>f.type===r)]));
+  const standard=RES.every(r=>pools[r].length===standardTypes.filter(t=>t===r).length);
+  const arranged=standard?standardTypes.map(r=>pools[r].shift()):state.fields;
   const spots=LAND_PLOTS.map(pos=>{
-    const f=state.fields[pos.id],busy=state.queue?.kind==='field'&&state.queue.id===f.id;
+    const f=arranged[pos.id],busy=state.queue?.kind==='field'&&state.queue.id===f.id;
     return `<button type="button" class="land-hotspot ${busy?'land-busy':''}" style="left:${pos.x}%;top:${pos.y}%;width:${pos.w}%;height:${pos.h}%" data-field="${f.id}" aria-label="${TYPES[f.type].name} ${f.id+1}, niveau ${f.level}"><span class="land-level">${busy?'🔨 ':''}${ICON[f.type]} ${f.level}</span></button>`;
   }).join('');
-  return `<div class="scene-head"><div><h1>De landerijen</h1></div>${villagePill()}</div><p class="note" style="margin:4px 12px 10px">Grondstofvelden: 🪵 ${state.fields.filter(f=>f.type==='wood').length} · 🧱 ${state.fields.filter(f=>f.type==='clay').length} · ⛏️ ${state.fields.filter(f=>f.type==='iron').length} · 🌾 ${state.fields.filter(f=>f.type==='crop').length}</p><section class="landscape-scene" aria-label="Geïllustreerde landerijen met tien interactieve grondstofvelden"><img class="landscape-art" src="assets/landerijen-v040.webp" alt="Geïllustreerd landschap met aanklikbare grondstofvelden; aantallen worden erboven weergegeven" draggable="false">${spots}<button type="button" class="land-village" data-open-village aria-label="Ga naar de dorpskern"><span>🏰 Dorp</span></button></section>`;
+  const tiles=state.fields.map(f=>`<button class="pk-field-tile" data-field="${f.id}" aria-label="${TYPES[f.type].name}, niveau ${f.level}"><img src="assets/${f.type}-v022.png" alt="" draggable="false"><span>${state.queue?.kind==='field'&&state.queue.id===f.id?'🔨 ':''}${ICON[f.type]} ${TYPES[f.type].name} · ${f.level}</span></button>`).join('');
+  return `<div class="scene-head"><div><h1>De landerijen</h1></div>${villagePill()}</div><p class="note" style="margin:4px 12px 10px">Grondstofvelden: 🪵 ${state.fields.filter(f=>f.type==='wood').length} · 🧱 ${state.fields.filter(f=>f.type==='clay').length} · ⛏️ ${state.fields.filter(f=>f.type==='iron').length} · 🌾 ${state.fields.filter(f=>f.type==='crop').length}</p>${standard?`<section class="landscape-scene" aria-label="Geïllustreerde landerijen met tien interactieve grondstofvelden"><img class="landscape-art" src="assets/landerijen-v040.webp" alt="Geïllustreerd landschap met aanklikbare grondstofvelden; aantallen worden erboven weergegeven" draggable="false">${spots}<button type="button" class="land-village" data-open-village aria-label="Ga naar de dorpskern"><span>🏰 Dorp</span></button></section>`:`<section class="pk-field-grid" aria-label="Landerijen met afwijkende grondstofverdeling">${tiles}</section><button class="action pk-field-village" data-open-village>🏰 Naar de dorpskern</button>`}`;
 }
 
 const VILLAGE_PLOTS=[
@@ -584,7 +603,7 @@ function resolveColonies(t){
   state.otherVillages.push({id,...Object.fromEntries(VILLAGE_KEYS.map(k=>[k,structuredClone(fresh[k])]))});
   state.villageRegistry.push({id,q:m.q,r:m.r,name:fresh.villageName});
   revealScoutHex(m.q,m.r,1);
-  logReport({kind:'other',title:`Nieuw dorp gesticht: ${fresh.villageName}`,q:m.q,r:m.r,detail:`De kolonisten hebben ${fresh.villageName} gesticht. Het dorp begint met 200 van elke grondstof en opslagcapaciteit 600.`});
+  logReport({kind:'other',icon:'🏘️',title:`Nieuw dorp gesticht: ${fresh.villageName}`,q:m.q,r:m.r,detail:`De kolonisten hebben ${fresh.villageName} gesticht. Het dorp begint met 200 van elke grondstof en opslagcapaciteit 600.`});
  }
  state.world.colonyMissions=pending;
 }
@@ -765,7 +784,7 @@ function renderUnread(){const badge=document.getElementById('pk-unread-badge');i
 function showReports(){
  update();const tabs=[['all','Alles'],['scout','Verkenning'],['battle','Gevechten'],['other','Overig']];
  const list=state.world.reports.map((r,i)=>({...r,index:i})).filter(r=>reportFilter==='all'||reportCategory(r)===reportFilter);
- modal(`<h2>📜 Berichten en rapporten</h2><p class="subtle">${unreadReports()} ongelezen · maximaal 100 bewaarde berichten</p><div class="pk-report-tabs">${tabs.map(([id,label])=>`<button class="small-btn ${reportFilter===id?'selected':''}" data-filter="${id}">${label}</button>`).join('')}</div>${list.length?list.map(r=>`<div class="pk-message-row ${r.read===false?'unread':''}"><button class="pk-report-item" data-report="${r.index}"><strong>${r.kind==='battle'?'⚔️':r.kind==='scout'?'🥾':'⚠️'} ${safeText(r.title)}</strong><small>${new Date(r.time).toLocaleString('nl-NL')} · ${Number.isFinite(r.q)?r.q+' | '+r.r:'Koninkrijk'} ${r.read===false?'· Nieuw':''}</small></button><button class="pk-report-delete" data-delete-report="${r.index}" aria-label="Verwijder bericht">✕</button></div>`).join(''):'<p>Geen berichten in deze categorie.</p>'}`);
+ modal(`<h2>📜 Berichten en rapporten</h2><p class="subtle">${unreadReports()} ongelezen · maximaal 100 bewaarde berichten</p><div class="pk-report-tabs">${tabs.map(([id,label])=>`<button class="small-btn ${reportFilter===id?'selected':''}" data-filter="${id}">${label}</button>`).join('')}</div>${list.length?list.map(r=>`<div class="pk-message-row ${r.read===false?'unread':''}"><button class="pk-report-item" data-report="${r.index}"><strong>${r.kind==='battle'?'⚔️':r.kind==='scout'?'🥾':r.icon||(r.title.startsWith('Nieuw dorp gesticht:')?'🏘️':'⚠️')} ${safeText(r.title)}</strong><small>${new Date(r.time).toLocaleString('nl-NL')} · ${Number.isFinite(r.q)?r.q+' | '+r.r:'Koninkrijk'} ${r.read===false?'· Nieuw':''}</small></button><button class="pk-report-delete" data-delete-report="${r.index}" aria-label="Verwijder bericht">✕</button></div>`).join(''):'<p>Geen berichten in deze categorie.</p>'}`);
  document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{reportFilter=b.dataset.filter;showReports()});
  document.querySelectorAll('[data-report]').forEach(b=>b.onclick=()=>showReport(Number(b.dataset.report)));
  document.querySelectorAll('[data-delete-report]').forEach(b=>b.onclick=()=>{state.world.reports.splice(Number(b.dataset.deleteReport),1);save();renderUnread();showReports()});
@@ -918,6 +937,7 @@ function showWorldTile(q,r){
  if(!known){modal(`<h2>🌫️ Onbekend gebied</h2><p>Dit terrein is nog niet verkend.</p><p class="subtle">${can?'Verkenners keren automatisch terug. Je ontvangt pas na terugkomst een rapport.':'Ontdek eerst de aangrenzende hexagons, of wacht tot je verkenners terug zijn.'}</p>${expedition}`);bindScout();return;}
  const t=worldTerrain(q,r),o=oasisByCoord(q,r),scouted=state.world.scouted[oasisKey(q,r)];
  if(t.kind==='village'){const v=villageAt(q,r);modal(`<h2>🏰 ${safeText(v.name)}</h2><p>Je eigen nederzetting (${q} | ${r}).</p><button class="action" id="pk-open-map-village" ${v.id===state.activeVillageId?'disabled':''}>Naar dit dorp</button>`);const btn=$('#pk-open-map-village');if(btn)btn.onclick=()=>switchVillage(v.id);return;}
+ if(t.kind==='water'){modal(`<h2>Water</h2><p>Coördinaten: ${q} | ${r}</p><p>Op water kun je geen dorp stichten.</p>${expedition}`);bindScout();return;}
  if(!o){const fields=fieldDistribution(q,r),eligible=canFoundAt(q,r),slots=residenceSlots()>state.colonists.usedSlots,ready=eligible&&slots&&state.research.done.colonist&&state.colonists.count>=3&&enough(COLONY_FOUNDING_COST);modal(`<h2>${t.name}</h2><p>Terrein: ${t.name.toLowerCase()}</p><p>Coördinaten: ${q} | ${r}</p><h3>🏡 Grondstofverdeling voor een nieuw dorp</h3>${fieldDistributionHtml(fields)}<p class="subtle">${eligible?'Geschikte dorpslocatie':'Niet geschikt: water, oase, bestaand dorp of minder dan 2 hexagonstappen afstand.'}</p><p>Stichtingskosten: 2.000 per grondstof, naast drie kolonisten.</p>${costHtml(COLONY_FOUNDING_COST)}<button class="action" id="pk-found-village" ${ready?'':'disabled'}>${ready?'🏘️ Nieuw dorp stichten':!eligible?'Niet geschikt':!slots?'Geen vrije kolonisatieplaats':!state.research.done.colonist?'Kolonisten nog niet onderzocht':state.colonists.count<3?'Drie kolonisten nodig':'Onvoldoende grondstoffen'}</button>${expedition}`);const founding=$('#pk-found-village');if(founding)founding.onclick=()=>foundNewVillage(q,r);bindScout();return;}
  if(!scouted&&o.owner!=='player'){
   modal(`<h2>🌿 ${safeText(TYPES[o.resource].resource)}oase +${o.bonus*100}%</h2><p>Terrein: ${t.name} · ${q} | ${r}</p><p>Deze oase is ontdekt. Welke dieren er leven, ontdek je pas wanneer verkenners levend terugkeren.</p>${expedition}`);bindScout();return;
@@ -1014,7 +1034,8 @@ function costHtml(cost,extra=null){return `<div class="cost-grid ${extra!==null?
 function showField(id){
   update();
   let f=state.fields[id],t=TYPES[f.type],next=f.level+1,cost=price(f.type,f.level),busy=!!state.queue;
-  modal(`<h2>${t.icon} ${t.name}</h2><p>Veld ${id+1} · niveau ${f.level}</p><div class="stats"><div class="stat">Huidige productie<b>+${fmt(YIELD[f.level]||405*Math.pow(1.5,f.level-10))}/u</b></div><div class="stat">Na verbetering<b>+${fmt(YIELD[next]||405*Math.pow(1.5,next-10))}/u</b></div></div><p><b>Upgrade naar niveau ${next}</b></p>${costHtml(cost,(FIELD_POP[f.type]||0)+levelBand(next))}${affordability(cost)}<p class="subtle">Bouwtijd: ${clockTime(buildDuration(next))} · kosten groeien per niveau ×1,3.</p><button class="action" id="doBuild" ${busy||!enough(cost)?'disabled':''}>${busy?'Er loopt al een bouwopdracht':!enough(cost)?'Niet genoeg grondstoffen':'Verbeter veld'}</button>`);
+  if(f.level>=20){modal(`<h2>${t.icon} ${t.name}</h2><p>Veld ${id+1} · niveau ${f.level}</p><div class="stat">Huidige productie<b>+${fmt(YIELD[f.level]??405*Math.pow(1.5,f.level-10))}/u</b></div><p><b>Maximaal niveau bereikt</b></p>`);return;}
+  modal(`<h2>${t.icon} ${t.name}</h2><p>Veld ${id+1} · niveau ${f.level}</p><div class="stats"><div class="stat">Huidige productie<b>+${fmt(YIELD[f.level]??405*Math.pow(1.5,f.level-10))}/u</b></div><div class="stat">Na verbetering<b>+${fmt(YIELD[next]||405*Math.pow(1.5,next-10))}/u</b></div></div><p><b>Upgrade naar niveau ${next}</b></p>${costHtml(cost,(FIELD_POP[f.type]||0)+levelBand(next))}${affordability(cost)}<p class="subtle">Bouwtijd: ${clockTime(buildDuration(next))} · kosten groeien per niveau ×1,3.</p><button class="action" id="doBuild" ${busy||!enough(cost)?'disabled':''}>${busy?'Er loopt al een bouwopdracht':!enough(cost)?'Niet genoeg grondstoffen':'Verbeter veld'}</button>`);
   $('#doBuild').onclick=()=>startBuild('field',id,cost,next);
 }
 
@@ -1057,8 +1078,8 @@ function showBuilding(id){
   const underConstruction=level===0 && Object.values(state.plots).includes(id);
   if(underConstruction){modal(`<h2>${BLD[id].icon} ${BLD[id].name} in aanbouw</h2><p>Dit gebouw wordt op deze plek gebouwd. Na afronding verschijnt het op niveau 1.</p>`);return;}
   let info=
-    id==='warehouse'?`Opslag hout, klei en erts: ${fmt(storageCap(level))} → ${fmt(storageCap(next))}`:
-    id==='granary'?`Graanopslag: ${fmt(storageCap(level))} → ${fmt(storageCap(next))}`:
+    id==='warehouse'?`Opslag hout, klei en erts: ${fmt(storageCap(level))}${level<20?` → ${fmt(storageCap(next))}`:''}`:
+    id==='granary'?`Graanopslag: ${fmt(storageCap(level))}${level<20?` → ${fmt(storageCap(next))}`:''}`:
     id==='main'?`Het hoofdgebouw versnelt het bouwen en verbeteren van gebouwen en velden. Huidige bouwtijdbesparing: ${Math.round((1-speedFactor(level))*100)}%.`:
     id==='wall'?`De stadsmuur geeft <b>+${((wallFactor()-1)*100).toFixed(1)}%</b> verdediging en <b>${10*level}</b> basisverdediging. Alleen bij dorpsverdediging; niet bij oases.`:
     id==='barracks'?`Train hier verkenners en onderzochte infanterie. Huidige trainingstijdbesparing: ${Math.round((1-speedFactor(level))*100)}%.`:
@@ -1066,11 +1087,11 @@ function showBuilding(id){
     id==='smithy'?'Verbeter hier per troepensoort de uitrusting. Ieder niveau geeft +1% aanval en beide verdedigingen aan alle bestaande en toekomstige troepen van dit type.':
     id==='academy'?`Onderzoek hier nieuwe infanterie, cavalerie en belegeringswapens. Huidige onderzoekstijdbesparing: ${Math.round((1-speedFactor(level))*100)}%.`:
     id==='stables'?'Hier train je bereden verkenners en onderzochte cavalerie. Hogere stallen versnellen de training.':
-    id==='residence'?'Met residentie niveau 5, 10 en 15 kun je maximaal 1, 2 of 3 wilde oases claimen. Kolonisten volgen later.':
+    id==='residence'?'Met residentie niveau 5, 10 en 15 kun je maximaal 1, 2 of 3 wilde oases claimen. Train onderzochte kolonisten vanaf niveau 10; een tweede uitbreiding is mogelijk op niveau 20.':
     id==='workshop'?`Bouw hier onderzochte stormrammen en katapulten. Hogere werkplaatsniveaus verkorten de bouwtijd met ${Math.round((1-speedFactor(level))*100)}%. Deze wapens zijn bedoeld voor toekomstige aanvallen op vijandelijke dorpen.`:
     'De verzamelplaats is de vaste plek voor troepenbewegingen. Gevechten en troepen volgen later.';
-  modal(`<h2>${BLD[id].icon} ${BLD[id].name}</h2><p>Huidig niveau: ${level}</p><p>${info}</p><p><b>${level?'Upgrade':'Bouwen'} naar niveau ${next}</b></p>${costHtml(cost,(BUILDING_POP[id]||0)+levelBand(next))}${affordability(cost)}<p class="subtle">Bouwtijd: ${clockTime(buildDuration(next))}</p><button class="action" id="doBuild" ${state.queue||!enough(cost)||level>=20?'disabled':''}>${level>=20?'Maximaal niveau bereikt':state.queue?'Er loopt al een bouwopdracht':!enough(cost)?'Niet genoeg grondstoffen':level?'Gebouw verbeteren':'Gebouw plaatsen'}</button>`);
-  $('#doBuild').onclick=()=>startBuild('building',id,cost,next);
+  modal(`<h2>${BLD[id].icon} ${BLD[id].name}</h2><p>Huidig niveau: ${level}</p><p>${info}</p>${level>=20?'<p><b>Maximaal niveau bereikt</b></p>':`<p><b>${level?'Upgrade':'Bouwen'} naar niveau ${next}</b></p>${costHtml(cost,(BUILDING_POP[id]||0)+levelBand(next))}${affordability(cost)}<p class="subtle">Bouwtijd: ${clockTime(buildDuration(next))}</p><button class="action" id="doBuild" ${state.queue||!enough(cost)||level>=20?'disabled':''}>${level>=20?'Maximaal niveau bereikt':state.queue?'Er loopt al een bouwopdracht':!enough(cost)?'Niet genoeg grondstoffen':level?'Gebouw verbeteren':'Gebouw plaatsen'}</button>`}`);
+  if($('#doBuild'))$('#doBuild').onclick=()=>startBuild('building',id,cost,next);
   if(id==='smithy'&&level>=1){
     initSmithyResearch();
     const panel=document.createElement('section');panel.className='pk-new-infantry';
@@ -1107,22 +1128,22 @@ function showBuilding(id){
     document.querySelectorAll('[data-residence-claim]').forEach(b=>b.onclick=()=>{const o=state.world.oases[b.dataset.residenceClaim];claimOasis(o);showBuilding('residence');});
   }
   if(id==='residence'){
-    const c=state.colonists,slotLimit=residenceSlots(),remaining=slotLimit-c.usedSlots;
+    const c=state.colonists,slotLimit=residenceSlots(),remaining=colonistTrainingSpace();
     const travel=state.world.colonyMissions.filter(m=>m.originVillage===state.activeVillageId).length;
     const panel=document.createElement('section');panel.className='pk-unit-card';
-    panel.innerHTML=`<hr><h3>🏡 Kolonisatie</h3><p>Vanuit dit dorp gesticht: <b>${c.usedSlots}/${slotLimit}</b> (1 plek op residentie 10; 2 op niveau 20).</p><p>Kolonisten beschikbaar: <b>${c.count}</b> · in training: <b>${c.training.length}</b> · op reis: <b>${travel*3}</b></p>${c.training.length?`<p>Volgende klaar over <strong data-timer-end="${c.training[0]}">${clockTime(c.training[0]-now())}</strong></p>`:''}<p>${state.research.done.colonist?'✅ Onderzocht in academie':'🔒 Eerst onderzoek in academie, met hoofdgebouw 15 en academie 15'}</p><p><b>Training per kolonist:</b> ${clockTime(colonistTrainMs())}</p><label>Aantal <input type="number" id="pk-colonist-count" min="1" max="50" value="1" inputmode="numeric"></label><div id="pk-colonist-cost">${costHtml(COLONIST_COST)}</div><button class="action" id="pk-train-colonist">Train kolonisten</button><p class="subtle">Voor een dorp zijn 3 kolonisten nodig, plus 2.000 van elke grondstof als definitieve stichtingskosten. Selecteer daarna een ontdekte hexagon op de wereldkaart.</p>`;
+    panel.innerHTML=`<h3>🏡 Kolonisatie</h3><p>Kolonisatieplaatsen gebruikt of gereserveerd: <b>${c.usedSlots}/${slotLimit}</b> (1 plek op residentie 10; 2 op niveau 20).</p><p>Kolonisten beschikbaar: <b>${c.count}</b> · in training: <b>${c.training.length}</b> · op reis: <b>${travel*3}</b></p>${c.training.length?`<p>Volgende klaar over <strong data-timer-end="${c.training[0]}">${clockTime(c.training[0]-now())}</strong></p>`:''}<p>${state.research.done.colonist?'✅ Onderzocht in academie':'🔒 Eerst onderzoek in academie, met hoofdgebouw 15 en academie 15'}</p><p><b>Training per kolonist:</b> ${clockTime(colonistTrainMs())}</p><label>Aantal <input type="number" id="pk-colonist-count" min="1" max="${remaining}" value="${remaining?1:0}" ${remaining?'':'disabled'} inputmode="numeric"></label><p class="subtle">Nog te trainen: ${remaining}${c.count+c.training.length>3*Math.max(0,slotLimit-c.usedSlots)?' · Eerder betaalde kolonisten blijven behouden.':''}</p><div id="pk-colonist-cost">${costHtml(COLONIST_COST)}</div><button class="action" id="pk-train-colonist">Train kolonisten</button><p class="subtle">Voor een dorp zijn 3 kolonisten nodig, plus 2.000 van elke grondstof als definitieve stichtingskosten. Selecteer daarna een ontdekte hexagon op de wereldkaart.</p>`;
     $('#modal').appendChild(panel);
     const count=$('#pk-colonist-count'),btn=$('#pk-train-colonist');
-    const refresh=()=>{const n=Number(count.value),valid=Number.isSafeInteger(n)&&n>0&&n<=50,cost=COLONIST_COST.map(x=>x*(valid?n:0));$('#pk-colonist-cost').innerHTML=costHtml(cost);btn.disabled=!valid||!state.research.done.colonist||!remaining||!enough(cost);return valid?n:0;};
-    count.oninput=refresh;btn.onclick=()=>{update();const n=refresh(),cost=COLONIST_COST.map(x=>x*n);if(!n||!state.research.done.colonist||residenceSlots()<=state.colonists.usedSlots||!enough(cost))return;RES.forEach((r,i)=>state.stock[r]-=cost[i]);let end=Math.max(now(),state.colonists.training.at(-1)||0);for(let i=0;i<n;i++){end+=colonistTrainMs();state.colonists.training.push(end);}save();showBuilding('residence');renderResources();};refresh();
+    const refresh=()=>{const n=Number(count.value),valid=Number.isSafeInteger(n)&&n>0&&n<=colonistTrainingSpace(),cost=COLONIST_COST.map(x=>x*(valid?n:0));$('#pk-colonist-cost').innerHTML=costHtml(cost);btn.disabled=!valid||!state.research.done.colonist||!colonistTrainingSpace()||!enough(cost);btn.textContent=colonistTrainingSpace()?'Train kolonisten':'Maximaal aantal kolonisten bereikt';return valid?n:0;};
+    count.oninput=refresh;btn.onclick=()=>{update();const n=refresh(),cost=COLONIST_COST.map(x=>x*n);if(!n||!state.research.done.colonist||n>colonistTrainingSpace()||!enough(cost))return;RES.forEach((r,i)=>state.stock[r]-=cost[i]);let end=Math.max(now(),state.colonists.training.at(-1)||0);for(let i=0;i<n;i++){end+=colonistTrainMs();state.colonists.training.push(end);}save();showBuilding('residence');renderResources();};refresh();
   }
   if(id==='rally'){$('#modal').insertAdjacentHTML('beforeend',scoutingHtml());const recall=$('#recallScout');if(recall)recall.onclick=recallScout;bindTroopDetails();const reports=$('#pk-open-reports');if(reports)reports.onclick=showReports;}
   if(id==='academy'&&level>=1){
     const panel=document.createElement('section');panel.className='pk-new-infantry';
-    panel.innerHTML='<hr><h3>📚 Troepenonderzoek</h3><p class="subtle">Infanterie, cavalerie en belegeringswapens worden eenmalig per dorp onderzocht. Kosten: 130% van de trainingskosten; maximaal één onderzoek tegelijk.</p>';
+    panel.innerHTML='<hr><h3>📚 Troepenonderzoek</h3><p class="subtle">Eenheden worden eenmalig per dorp onderzocht. Militaire eenheden kosten 130% van de trainingskosten; kolonisten hebben vaste onderzoekskosten. Maximaal één onderzoek tegelijk.</p>';
     $('#modal').appendChild(panel);
     if(state.research.queue){const q=state.research.queue;const def=INFANTRY[q.type];
-      panel.insertAdjacentHTML('beforeend',`<div class="pk-unit-card"><b>🔬 Onderzoek bezig: ${def?def.name:q.type}</b><p>Gereed over <strong data-timer-end="${q.end}">${clockTime(q.end-now())}</strong></p><div class="meter"><div data-training-progress="${q.end}" data-training-start="${q.start}" style="width:${Math.max(0,Math.min(100,100*(now()-q.start)/(q.end-q.start)))}%"></div></div></div>`);
+      panel.insertAdjacentHTML('beforeend',`<div class="pk-unit-card"><b>🔬 Onderzoek bezig: ${def?def.name:q.type==='colonist'?'Kolonisten':q.type}</b><p>Gereed over <strong data-timer-end="${q.end}">${clockTime(q.end-now())}</strong></p><div class="meter"><div data-training-progress="${q.end}" data-training-start="${q.start}" style="width:${Math.max(0,Math.min(100,100*(now()-q.start)/(q.end-q.start)))}%"></div></div></div>`);
     }
     Object.entries(INFANTRY).forEach(([type,def])=>{
       const done=!!state.research.done[type],active=state.research.queue?.type===type,requirements=researchRequirements(def),costs=researchCost(def);
@@ -1138,11 +1159,11 @@ function showBuilding(id){
       };
     });
   }
-  if(id==='academy'&&level>=1){
-    initResearch();
-    const can=colonistPrerequisites(),done=!!state.research.done.colonist,running=state.research.queue?.type==='colonist';
-    $('#modal').insertAdjacentHTML('beforeend',`<section class="pk-unit-card"><hr><h3>🏡 Kolonisten ontwikkelen</h3><p>Vereist: hoofdgebouw 15 · academie 15 · residentie 10.</p><p>${done?'✅ Onderzocht':running?'⏳ Onderzoek loopt':can?'🔓 Beschikbaar':'🔒 Vereisten ontbreken'}</p>${running?`<p>Resterend: <strong data-timer-end="${state.research.queue.end}">${clockTime(state.research.queue.end-now())}</strong></p>`:done?'':`<p>Onderzoekstijd: ${clockTime(researchDuration(7200000))}</p>${costHtml(COLONIST_RESEARCH_COST)}<button class="action" id="pk-colonist-research" ${!can||!!state.research.queue||!!state.army.mountedResearch.queue||!enough(COLONIST_RESEARCH_COST)?'disabled':''}>Onderzoek kolonisten</button>`}</section>`);
-    const b=$('#pk-colonist-research');if(b)b.onclick=()=>{update();if(!colonistPrerequisites()||state.research.queue||state.army.mountedResearch.queue||!enough(COLONIST_RESEARCH_COST))return;RES.forEach((r,i)=>state.stock[r]-=COLONIST_RESEARCH_COST[i]);const t=now();state.research.queue={type:'colonist',start:t,end:t+researchDuration(7200000)};save();showBuilding('academy');renderResources();};
+  if(id==='academy'&&level>=1&&!state.research.done.colonist&&state.research.queue?.type!=='colonist'){
+    const can=colonistPrerequisites(),costs=COLONIST_RESEARCH_COST;
+    const panel=$('#modal .pk-new-infantry');
+    panel.insertAdjacentHTML('beforeend',`<div class="pk-unit-card"><div class="pk-unit-title"><span class="pk-emoji-unit">🏡</span><b>Kolonisten</b></div><p class="subtle">Vereisten: Hoofdgebouw 15 · Academie 15 · Residentie 10</p><p>${can?'🔓 Onderzoek beschikbaar':'🔒 Gebouwen nog niet op niveau'}</p><p>Onderzoekstijd: <b>${clockTime(researchDuration(7200000))}</b> (basis 2:00:00)</p><p><b>Eenmalige onderzoekskosten:</b></p>${costHtml(costs)}<button class="action" id="pk-colonist-research" ${!can||!!state.research.queue||!!state.army.mountedResearch.queue||!enough(costs)?'disabled':''}>${state.research.queue||state.army.mountedResearch.queue?'Ander onderzoek bezig':!can?'Vereisten ontbreken':!enough(costs)?'Niet genoeg grondstoffen':'Start onderzoek'}</button></div>`);
+    $('#pk-colonist-research').onclick=()=>{update();if(state.research.done.colonist||!colonistPrerequisites()||state.research.queue||state.army.mountedResearch.queue||!enough(costs))return;RES.forEach((r,i)=>state.stock[r]-=costs[i]);const t=now();state.research.queue={type:'colonist',start:t,end:t+researchDuration(7200000)};save();showBuilding('academy');renderResources();};
   }
   if(id==='academy'&&level>=5){
    const d=HORSE_SCOUT,research=state.army.mountedResearch;
@@ -1259,7 +1280,7 @@ function pkValidateSave(candidate){
     && candidate.version===1 && candidate.stock && typeof candidate.stock==='object'
     && RES.every(k=>Number.isFinite(candidate.stock[k]) && candidate.stock[k]>=0)
     && Array.isArray(candidate.fields) && candidate.fields.length===10
-    && candidate.fields.every(f=>f && TYPES[f.type] && Number.isInteger(f.level) && f.level>=0 && f.level<=20)
+    && candidate.fields.every(f=>f && TYPES[f.type] && Number.isInteger(f.level) && f.level>=0)
     && candidate.buildings && typeof candidate.buildings==='object'
     && Number.isInteger(candidate.buildings.main) && candidate.buildings.main>=1
     && (!candidate.army || typeof candidate.army==='object')
