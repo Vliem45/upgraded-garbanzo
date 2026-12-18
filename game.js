@@ -1,7 +1,7 @@
 /* Project Kingdom — game rules and data. Visual presentation lives in style.css. */
 'use strict';
 const KEY='project-kingdom-save-v01';
-const PK_APP_VERSION='0.12.9d'; // Kolonisatie en meerdere dorpen.
+const PK_APP_VERSION='0.13.0'; // Kolonisatie en meerdere dorpen.
 const PK_VERSION_ENDPOINT='version.json';
 const TYPES={
   wood:{name:'Houthakker',resource:'Hout',icon:'🌲',field:'wood',base:[10,25,25,15]},
@@ -12,13 +12,14 @@ const TYPES={
 const RES=['wood','clay','iron','crop'];
 const ICON={wood:'🪵',clay:'🧱',iron:'⛏️',crop:'🌾'};
 const YIELD=[0,10,15,23,35,53,80,120,180,270,405];
-const now=()=>Date.now();
+let paused=null,offset=0;
+const now=()=>(paused??Date.now())-offset;
 const cap=n=>{let v=800;for(let i=2;i<=n;i++)v*=i<5?1.2:i<10?1.3:1.5;return Math.round(v)};
 const storageCap=n=>n>0?cap(n):600;
 const fmt=n=>Math.floor(n).toLocaleString('nl-NL');
 const duration=n=>Math.round(20*Math.pow(1.55,n-1))*1000;
 const speedFactor=level=>Math.pow(.95,Math.max(0,(level||1)-1));
-const buildDuration=n=>Math.max(1000,Math.round(duration(n)*speedFactor(state.buildings.main||1)));
+const buildDuration=(n,main=state.buildings.main)=>Math.max(1000,Math.round(duration(n)*speedFactor(main||1)));
 const trainDuration=ms=>Math.max(1000,Math.round(ms*speedFactor(state.buildings.barracks||1)));
 const researchDuration=ms=>Math.max(1000,Math.round(ms*speedFactor(state.buildings.academy||1)));
 const initial=()=>({
@@ -45,6 +46,7 @@ let state=load(),screen='fields',resourceOpen=null;
 const VILLAGE_KEYS=['plots','stock','fields','buildings','queue','villageName','army','research','smithyResearch','colonists','last','economyV127a'];
 const villageSnapshot=()=>Object.fromEntries(VILLAGE_KEYS.map(k=>[k,structuredClone(state[k])]));
 function initVillageSystem(){
+ paused=state.pausedAt??null;offset=state.clockOffset||0;
  if(!Number.isInteger(state.activeVillageId))state.activeVillageId=0;
  if(!Array.isArray(state.otherVillages))state.otherVillages=[];
  if(!state.colonists||typeof state.colonists!=='object')state.colonists={count:0,training:[],usedSlots:0};
@@ -226,7 +228,7 @@ function applyCropInterval(hours){
   const candidates=[];
   for(const [id,d] of Object.entries(INFANTRY)){
    if((state.army.units[id]||0)>0)candidates.push({id,rate:d.upkeep,remove:()=>state.army.units[id]--});
-   for(const o of Object.values(state.world?.oases||{}))if((o.garrison?.[id]||0)>0)candidates.push({id,rate:d.upkeep,remove:()=>{o.garrison[id]--;if(Object.values(o.garrison).reduce((a,b)=>a+b,0)<2&&o.unprotectedSince==null)o.unprotectedSince=Date.now();}});
+   for(const o of Object.values(state.world?.oases||{}))if((o.garrison?.[id]||0)>0)candidates.push({id,rate:d.upkeep,remove:()=>{o.garrison[id]--;if(Object.values(o.garrison).reduce((a,b)=>a+b,0)<2&&o.unprotectedSince==null)o.unprotectedSince=now();}});
    for(const m of state.world?.missions||[])if((m.units?.[id]||0)>0)candidates.push({id,rate:d.upkeep,remove:()=>m.units[id]--});
   }
   // For starvation, first remove free scouts, then remove a deployed scout from its expedition.
@@ -328,8 +330,9 @@ function normalizeLevelCaps(v){
  }
 }
 function update(){
+ if(paused!==null)return;
  normalizeLevelCaps(state);for(const v of state.otherVillages)normalizeLevelCaps(v);
- const t=now();initWorld();initScouts();initResearch();initOases();
+ const t=now();initWorld();initScouts();initResearch();settleKingdoms(t);initOases();advanceKingdoms(t);
  initSmithyResearch();
  let cursor=Math.min(t,state.last||t),safety=0;
  // Event-based offline progression: finish construction and training in chronological order.
@@ -465,21 +468,21 @@ function renderVillage(){
   </section>
   `;
 }
-function barracksReady(){return (state.buildings.main||0)>=3 && (state.buildings.rally||0)>=1;}
-function marketReady(){return (state.buildings.main||0)>=3;}
-function smithyReady(){return (state.buildings.main||0)>=5 && (state.buildings.barracks||0)>=3;}
-function academyReady(){return (state.buildings.main||0)>=5 && (state.buildings.barracks||0)>=3;}
-function stablesReady(){return (state.buildings.academy||0)>=5 && (state.buildings.smithy||0)>=3;}
-function residenceReady(){return (state.buildings.main||0)>=5;}
-function workshopReady(){return (state.buildings.main||0)>=10 && (state.buildings.academy||0)>=10;}
-function typeReady(type){
-  if(type==='barracks')return barracksReady();
-  if(type==='market')return marketReady();
-  if(type==='smithy')return smithyReady();
-  if(type==='academy')return academyReady();
-  if(type==='stables')return stablesReady();
-  if(type==='residence')return residenceReady();
-  if(type==='workshop')return workshopReady();
+function barracksReady(b=state.buildings){return (b.main||0)>=3 && (b.rally||0)>=1;}
+function marketReady(b=state.buildings){return (b.main||0)>=3;}
+function smithyReady(b=state.buildings){return (b.main||0)>=5 && (b.barracks||0)>=3;}
+function academyReady(b=state.buildings){return (b.main||0)>=5 && (b.barracks||0)>=3;}
+function stablesReady(b=state.buildings){return (b.academy||0)>=5 && (b.smithy||0)>=3;}
+function residenceReady(b=state.buildings){return (b.main||0)>=5;}
+function workshopReady(b=state.buildings){return (b.main||0)>=10 && (b.academy||0)>=10;}
+function typeReady(type,b=state.buildings){
+  if(type==='barracks')return barracksReady(b);
+  if(type==='market')return marketReady(b);
+  if(type==='smithy')return smithyReady(b);
+  if(type==='academy')return academyReady(b);
+  if(type==='stables')return stablesReady(b);
+  if(type==='residence')return residenceReady(b);
+  if(type==='workshop')return workshopReady(b);
   return true;
 }
 function buildRequirementText(type){
@@ -550,7 +553,7 @@ function initWorld(){
  save();
 }
 function worldTerrain(q,r){
- const village=villageAt(q,r);if(village)return {name:village.name,sprite:[1,1],kind:'village'};
+ const village=villageAt(q,r)||npcAt(q,r);if(village)return {name:village.name,sprite:[1,1],kind:'village'};
  const n=worldHash(q,r);
  if(n<.09)return {name:'Water',sprite:[6,0],kind:'water'};
  if(n<.17)return {name:'Heuvels',sprite:[3,0],kind:'hills'};
@@ -575,7 +578,7 @@ function canFoundAt(q,r){
  if(!state.world.discovered.includes(oasisKey(q,r)))return false;
  const t=worldTerrain(q,r);
  if(t.kind==='water'||t.kind==='village'||oasisByCoord(q,r))return false;
- return state.villageRegistry.every(v=>hexDistance(q,r,v.q,v.r)>=2); 
+ return [...state.villageRegistry,...state.world.kingdoms].every(v=>hexDistance(q,r,v.q,v.r)>=2); 
 }
 function foundNewVillage(q,r){
  update();if(!canFoundAt(q,r)||!state.research.done.colonist||state.colonists.count<3||state.colonists.usedSlots>=residenceSlots()||!enough(COLONY_FOUNDING_COST))return;
@@ -626,14 +629,14 @@ function makeOasis(q,r){
  if(rare&&(t.kind==='plain'||t.kind==='field')&&worldHash(q,r,402)<.55)base={hyena:60,lion:80,rhino:60,elephant:40};
  if(rare&&t.kind==='forest'){base=worldHash(q,r,403)<.5?{wolf:80,moose:60,bear:40,bison:20}:{wolf:60,boar:50,bear:25,tiger:20};}
  const original={};for(const [id,n] of Object.entries(base)){original[id]=Math.max(1,Math.round(n*(.8+.4*worldHash(q,r,430+Object.keys(ANIMALS).indexOf(id)))))}
- return {q,r,resource,bonus:rare?.5:.25,owner:null,cleared:false,animals:{...original},original,unprotectedSince:null,lastWildUpdate:Date.now()};
+ return {q,r,resource,bonus:rare?.5:.25,owner:null,cleared:false,animals:{...original},original,unprotectedSince:null,lastWildUpdate:now()};
 }
 function initOases(){
  if(!state.world)return;
  if(!state.world.oases||typeof state.world.oases!=='object'){
   const candidates=[];
   for(let q=-WORLD_RADIUS;q<=WORLD_RADIUS;q++)for(let r=-WORLD_RADIUS;r<=WORLD_RADIUS;r++){
-   if(hexDistance(q,r)<=3)continue;
+   if(distanceTo({q,r},{q:0,r:0})<=3)continue;
    const terrain=worldTerrain(q,r);
    if(terrain.kind==='water'||terrain.kind==='village')continue;
    candidates.push({q,r,score:worldHash(q,r,500)});
@@ -642,7 +645,7 @@ function initOases(){
   const target=Math.round(candidates.length*.05),picked=[];
   for(const c of candidates){
    if(picked.length>=target)break;
-   if(picked.some(p=>hexDistance(p.q,p.r,c.q,c.r)<3))continue;
+   if(state.world.kingdoms.some(k=>distanceTo(c,k)<=3)||picked.some(p=>distanceTo(p,c)<3))continue;
    picked.push(c);
   }
   state.world.oases={};for(const x of picked)state.world.oases[oasisKey(x.q,x.r)]=makeOasis(x.q,x.r);
@@ -651,7 +654,7 @@ function initOases(){
   if(oasis.animals)for(const id of Object.keys(oasis.animals))oasis.animals[id]=Math.max(0,Math.round(oasis.animals[id]));
   // Old saves did not timestamp cleared, unclaimed oases. Start their grace period
   // from the installation of this version, never retroactively punish a player.
-  if(oasis.cleared&&!oasis.owner&&!Number.isFinite(oasis.clearedAt))oasis.clearedAt=Date.now();
+  if(oasis.cleared&&!oasis.owner&&!Number.isFinite(oasis.clearedAt))oasis.clearedAt=now();
  }
  if(!Array.isArray(state.world.reports))state.world.reports=[];
  if(!Array.isArray(state.world.missions))state.world.missions=[];
@@ -840,6 +843,10 @@ function setupWorld(){
       ctx.textAlign='center';ctx.font='21px system-ui';ctx.fillStyle='#fff7db';ctx.fillText(oasis.resource==='wood'?'🌲':oasis.resource==='crop'?'🌾':oasis.resource==='clay'?'🧱':'⛏️',x,y+2);
       if(oasis.bonus===.5){ctx.font='bold 13px system-ui';ctx.fillStyle='#ffdc68';ctx.fillText('★',x+16,y-21);}
     }
+    if(visible&&npcAt(q,r)){
+      ctx.beginPath();ctx.arc(x+14,y-19,10,0,Math.PI*2);ctx.fillStyle='#883931';ctx.fill();ctx.strokeStyle='#ffda91';ctx.lineWidth=1.5;ctx.stroke();
+      ctx.fillStyle='#fff0c1';ctx.font='bold 15px serif';ctx.textAlign='center';ctx.fillText('♛',x+14,y-14);
+    }
     if(visible&&villageAt(q,r)){ctx.fillStyle='#f1d595';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.fillText(villageAt(q,r).name,x,y+33)}
     if(mapSelection&&mapSelection.q===q&&mapSelection.r===r){ctx.beginPath();ctx.ellipse(x,y,29,27,0,0,Math.PI*2);ctx.strokeStyle='#ffe7aa';ctx.lineWidth=2.5;ctx.stroke()}
   }
@@ -936,6 +943,8 @@ function showWorldTile(q,r){
  const bindScout=()=>{if(!can)return;const button=$('#sendScout'),sel=$('#pk-scout-type'),input=$('#pk-scout-count'),eta=$('#pk-scout-eta');if(button)button.onclick=()=>dispatchScout(q,r);if(sel)sel.onchange=()=>{const available=scoutAvailable(sel.value);input.max=available;input.value=Math.min(Number(input.value)||1,available);eta.textContent=`Reistijd heen: ${clockTime(path.length*expeditionStepMs(sel.value))}`;};};
  if(!known){modal(`<h2>🌫️ Onbekend gebied</h2><p>Dit terrein is nog niet verkend.</p><p class="subtle">${can?'Verkenners keren automatisch terug. Je ontvangt pas na terugkomst een rapport.':'Ontdek eerst de aangrenzende hexagons, of wacht tot je verkenners terug zijn.'}</p>${expedition}`);bindScout();return;}
  const t=worldTerrain(q,r),o=oasisByCoord(q,r),scouted=state.world.scouted[oasisKey(q,r)];
+ const neighbor=npcAt(q,r);
+ if(neighbor){modal(`<h2>♛ ${safeText(neighbor.name)}</h2><p>Hoofdstad van ${safeText(neighbor.ruler)} · ${q} | ${r}</p><p class="subtle">Onafhankelijk koninkrijk. Aanvallen en diplomatie zijn nog niet beschikbaar.</p>`);return;}
  if(t.kind==='village'){const v=villageAt(q,r);modal(`<h2>🏰 ${safeText(v.name)}</h2><p>Je eigen nederzetting (${q} | ${r}).</p><button class="action" id="pk-open-map-village" ${v.id===state.activeVillageId?'disabled':''}>Naar dit dorp</button>`);const btn=$('#pk-open-map-village');if(btn)btn.onclick=()=>switchVillage(v.id);return;}
  if(t.kind==='water'){modal(`<h2>Water</h2><p>Coördinaten: ${q} | ${r}</p><p>Op water kun je geen dorp stichten.</p>${expedition}`);bindScout();return;}
  if(!o){const fields=fieldDistribution(q,r),eligible=canFoundAt(q,r),slots=residenceSlots()>state.colonists.usedSlots,ready=eligible&&slots&&state.research.done.colonist&&state.colonists.count>=3&&enough(COLONY_FOUNDING_COST);modal(`<h2>${t.name}</h2><p>Terrein: ${t.name.toLowerCase()}</p><p>Coördinaten: ${q} | ${r}</p><h3>🏡 Grondstofverdeling voor een nieuw dorp</h3>${fieldDistributionHtml(fields)}<p class="subtle">${eligible?'Geschikte dorpslocatie':'Niet geschikt: water, oase, bestaand dorp of minder dan 2 hexagonstappen afstand.'}</p><p>Stichtingskosten: 2.000 per grondstof, naast drie kolonisten.</p>${costHtml(COLONY_FOUNDING_COST)}<button class="action" id="pk-found-village" ${ready?'':'disabled'}>${ready?'🏘️ Nieuw dorp stichten':!eligible?'Niet geschikt':!slots?'Geen vrije kolonisatieplaats':!state.research.done.colonist?'Kolonisten nog niet onderzocht':state.colonists.count<3?'Drie kolonisten nodig':'Onvoldoende grondstoffen'}</button>${expedition}`);const founding=$('#pk-found-village');if(founding)founding.onclick=()=>foundNewVillage(q,r);bindScout();return;}
@@ -962,6 +971,7 @@ function renderQueue(){
   el.innerHTML=`<strong>🔨 In aanbouw: ${label} → niveau ${q.next}</strong><div>Resterend: ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}</div><div class="meter"><div style="width:${Math.min(100,Math.max(0,(now()-q.start)/total*100))}%"></div></div>`;
 }
 function render(){
+  if(paused!==null){if(!$('#resume')||!$('#app').inert)vacation();return;}
   update();
   renderResources();
   const mainEl=$('#main');
@@ -991,7 +1001,7 @@ function showRenameVillage(){
  const input=$('#villageNameInput');input.focus();input.select();
  $('#villageRenameForm').onsubmit=e=>{e.preventDefault();const name=input.value.trim();if(!name||name.length>24){$('#villageNameError').textContent='Vul een naam in van maximaal 24 tekens.';return;}state.villageName=name;save();closeModal();render();};
 }
-function closeModal(){$('#modalBackdrop').classList.add('hidden')}
+function closeModal(){if(paused!==null)return;$('#modalBackdrop').classList.add('hidden')}
 // Project Kingdom v0.10.1: estimate affordability using current production.
 function affordability(cost){
   const missing=RES.map((r,i)=>({r,needed:cost[i],have:state.stock[r],rate:r==='crop'?cropNet():perHour(r),cap:availableCap(r)}));
@@ -1005,7 +1015,7 @@ function affordability(cost){
   // Real stock accumulates until capped; the slowest resource sets the target.
   const hours=Math.max(...missing.map(x=>Math.max(0,x.needed-x.have)/x.rate));
   if(!Number.isFinite(hours))return '<p class="affordability warning">Geen productie voor een benodigde grondstof.</p>';
-  const date=new Date(now()+Math.ceil(hours*3600000));
+  const date=new Date(Date.now()+Math.ceil(hours*3600000));
   const clock=date.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});
   const day=date.toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'});
   const today=new Date().toDateString()===date.toDateString();
@@ -1024,7 +1034,7 @@ function affordability(cost){
   // Real stock accumulates until capped; the slowest resource sets the target.
   const hours=Math.max(...missing.map(x=>Math.max(0,x.needed-x.have)/x.rate));
   if(!Number.isFinite(hours))return '<p class="affordability warning">Geen productie voor een benodigde grondstof.</p>';
-  const date=new Date(now()+Math.ceil(hours*3600000));
+  const date=new Date(Date.now()+Math.ceil(hours*3600000));
   const clock=date.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});
   const day=date.toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'});
   const today=new Date().toDateString()===date.toDateString();
@@ -1062,7 +1072,19 @@ function scoutingHtml(){
  return `<section class="pk-army"><hr><h3>🚩 Troepenoverzicht</h3><div class="pk-army-stats"><div><b>${scoutAvailable('scout')+scoutAvailable('horse')+Object.values(a.units).reduce((n,v)=>n+v,0)}</b><small>In dorp</small></div><div><b>${a.expeditions.reduce((n,m)=>n+m.count,0)}</b><small>Verkenners onderweg</small></div><div><b>${armyTrainingEntries().length+a.mountedTraining.length+a.cavalryTraining.length+a.siegeTraining.length}</b><small>In training</small></div></div><p>🌾 Graanverbruik troepen: <b>${upkeepPerHour()} per uur</b></p><h3>Lopende expedities</h3>${expedition}<h3>Garnizoen</h3>${garrison}<h3>Training</h3>${trainingQueueHtml()}${a.siegeTraining.length?`<h3>Werkplaatsproductie</h3><p>${a.siegeTraining.length} in productie · volgende gereed over <strong data-timer-end="${a.siegeTraining[0].end}">${clockTime(a.siegeTraining[0].end-now())}</strong></p>`:''}<h3>📜 Rapporten</h3><button class="action" id="pk-open-reports">Berichten bekijken (${state.world.reports.length})</button>${state.world.missions.length?`<h3>Legerbewegingen</h3>${state.world.missions.map(m=>`<p class="pk-movement">${m.kind==='attack'?'⚔️ Aanval':m.kind==='reinforce'?'🛡️ Versterking':'🏠 Terugreis'} · ${m.q} | ${m.r}<br>${Object.values(m.units).reduce((a,b)=>a+b,0)} soldaten · aankomst over <span data-timer-end="${m.arrive}">${clockTime(m.arrive-now())}</span></p>`).join('')}`:''}</section>`;
 }
 function refreshLiveTimers(){
+ const overview=$('#npc-back');
+ if(overview&&!$('#modalBackdrop').classList.contains('hidden')&&Number(overview.dataset.change)<=now()){
+  const top=$('#modal').scrollTop;showKingdoms();$('#modal').scrollTop=top;
+ }
+ const view=$('#king-view');
+ if(view&&!$('#modalBackdrop').classList.contains('hidden')){
+  const k=state.world.kingdoms[view.dataset.index];
+  if(now()>=Number(view.dataset.change)){
+   const top=$('#modal').scrollTop;showKing(+view.dataset.index);$('#modal').scrollTop=top;
+  }else view.querySelectorAll('[data-stock]').forEach(el=>el.textContent=fmt(k.stock[el.dataset.stock]));
+ }
  const m=document.getElementById('modal');if(!m||document.getElementById('modalBackdrop').classList.contains('hidden'))return;
+ m.querySelectorAll('[data-ago]').forEach(el=>el.textContent=clockTime(now()-Number(el.dataset.ago)));
  m.querySelectorAll('[data-timer-end]').forEach(el=>el.textContent=clockTime(Number(el.dataset.timerEnd)-now()));
  m.querySelectorAll('[data-training-progress]').forEach(el=>{const end=Number(el.dataset.trainingProgress),start=Number(el.dataset.trainingStart);el.style.width=`${Math.max(0,Math.min(100,100*(now()-start)/Math.max(1,end-start)))}%`});
  // On completion refresh the modal once to update unit counts without losing an active interaction.
@@ -1275,6 +1297,20 @@ function showBuilding(id){
 }
 // v0.12.9b: the original localStorage save key is deliberately unchanged.
 // A backup contains the entire game state, including expedition and world data.
+function validKingdom(k){
+ const lv=n=>Number.isInteger(n)&&n>=0&&n<=20;
+ const o=k?.queue;
+ return !!k&&Number.isInteger(k.q)&&Number.isInteger(k.r)&&Math.abs(k.q)<=10&&Math.abs(k.r)<=10
+  &&typeof k.name==='string'&&typeof k.ruler==='string'
+  &&Array.isArray(k.traits)&&k.traits.length===6&&k.traits.every(n=>Number.isInteger(n)&&n>=1&&n<=100)
+  &&Array.isArray(k.history)&&k.history.length<=5&&k.history.every(h=>h&&Number.isFinite(h.time)&&typeof h.reason==='string')
+  &&Number.isSafeInteger(k.last)&&k.last>0&&Number.isSafeInteger(k.next)&&k.next>k.last&&k.next<=k.last+DECISION_MS
+  &&RES.every(r=>Number.isFinite(k.stock?.[r])&&k.stock[r]>=0)
+  &&Array.isArray(k.fields)&&k.fields.length===10&&k.fields.every((f,i)=>f?.id===i&&RES.includes(f.type)&&lv(f.level))
+  &&Object.keys(BLD).every(id=>lv(k.buildings?.[id]))
+  &&(!o||(Number.isSafeInteger(o.end)&&o.end>k.last&&typeof o.label==='string'&&lv(o.next)
+   &&(o.field?Number.isInteger(o.id)&&o.id>=0&&o.id<10:Object.hasOwn(BLD,o.id))));
+}
 function pkValidateSave(candidate){
   return !!(candidate && typeof candidate==='object' && !Array.isArray(candidate)
     && candidate.version===1 && candidate.stock && typeof candidate.stock==='object'
@@ -1283,6 +1319,9 @@ function pkValidateSave(candidate){
     && candidate.fields.every(f=>f && TYPES[f.type] && Number.isInteger(f.level) && f.level>=0)
     && candidate.buildings && typeof candidate.buildings==='object'
     && Number.isInteger(candidate.buildings.main) && candidate.buildings.main>=1
+    && (candidate.pausedAt==null||Number.isSafeInteger(candidate.pausedAt))
+    && (candidate.clockOffset==null||Number.isSafeInteger(candidate.clockOffset))
+    && (candidate.world?.kingdoms==null||(Array.isArray(candidate.world.kingdoms)&&candidate.world.kingdoms.length<=8&&candidate.world.kingdoms.every(validKingdom)))
     && (!candidate.army || typeof candidate.army==='object')
     && (!candidate.world || typeof candidate.world==='object') );
 }
@@ -1313,7 +1352,7 @@ async function pkImportBackup(file){
     try{
       localStorage.setItem(KEY,JSON.stringify(incoming));
     }catch(err){if(previous!==null)try{localStorage.setItem(KEY,previous)}catch{};throw err;}
-    state=incoming;initVillageSystem();initScouts();initResearch();initSmithyResearch();
+    state=incoming;screen='fields';$('#main').innerHTML='';initVillageSystem();initScouts();initResearch();initSmithyResearch();
     closeModal();render();alert('Spelstand succesvol geïmporteerd. Je kunt nu verder spelen.');
   }catch(err){if(feedback)feedback.textContent='Importeren mislukt: '+err.message;else alert('Importeren mislukt: '+err.message);}
 }
@@ -1347,8 +1386,184 @@ function pkLoadNewest(){
   url.searchParams.set('pk_update',String(Date.now()));
   location.replace(url.toString());
 }
+// Kingdoms live in world, outside the player's village registry.
+const DECISION_MS=300000;
+const TRAITS=['Agressiviteit','Defensiviteit','Economie','Expansionisme','Diplomatie','Handelsgeest'];
+const npcAt=(q,r)=>state.world.kingdoms?.find(k=>k.q===q&&k.r===r);
+const distanceTo=(a,b)=>{
+ const dx=a.q-b.q,dz=a.r-Math.floor(a.q/2)-b.r+Math.floor(b.q/2);
+ return Math.max(Math.abs(dx),Math.abs(dz),Math.abs(dx+dz));
+};
+const development=v=>v.fields.reduce((n,f)=>n+f.level,0)+Object.keys(BLD).reduce((n,id)=>n+(v.buildings[id]||0),0);
+function settleKingdoms(t){
+ const w=state.world;
+ if(Array.isArray(w.kingdoms))return;
+ const capital=state.activeVillageId===0?state:state.otherVillages.find(v=>v.id===0)||state;
+ const progress=Math.max(0,development(capital)-1);
+ const reserved=[...state.villageRegistry,...w.colonyMissions];
+ const oases=Object.values(w.oases||{}),land=[];
+ for(let q=-WORLD_RADIUS;q<=WORLD_RADIUS;q++)for(let r=-WORLD_RADIUS;r<=WORLD_RADIUS;r++){
+  const p={q,r};
+  if(worldTerrain(q,r).kind==='water'||oasisByCoord(q,r)||reserved.some(v=>distanceTo(p,v)<5))continue;
+  p.clear=oases.every(o=>distanceTo(p,o)>3);
+  land.push(p);
+ }
+ // Preserve legacy oases. Prefer the normal buffer, then relax only that buffer.
+ let sites=[];
+ for(let pass=0;pass<40&&sites.length<8;pass++){
+  const picks=[];
+  for(const p of land)p.rank=worldHash(p.q,p.r,701+pass)+(pass<20&&p.clear?1:0);
+  land.sort((a,b)=>b.rank-a.rank);
+  for(const p of land){
+   if(pass<10&&!p.clear)continue;
+   if(picks.every(v=>distanceTo(p,v)>=5))picks.push(p);
+   if(picks.length===8)break;
+  }
+  if(picks.length>sites.length)sites=picks;
+ }
+ const rulers='Ragnar Berengar Alaric Freya Astrid Einar Aldrik Helga Arnulf Dagmar Rolf Edda Harald Brunhild Siegfried Ivar Solveig Gisela'.split(' ');
+ const roots='Eiken Raven Wolf Valk Linden Steen Noord Zilver Duin Beuken West Berken'.split(' ');
+ const suffix=['burg','heim','horst','woud','dam','hoven'];
+ const bands=[[30,50],[30,50],[50,75],[50,75],[50,75],[75,100],[75,100],[100,120]];
+ w.kingdoms=sites.map(({q,r},i)=>{
+  const roll=(n,s)=>Math.floor(n*worldHash(q,r,s));
+  const take=(list,s)=>list.splice(roll(list.length,s),1)[0];
+  const [lo,hi]=take(bands,800);
+  const percent=progress?lo+roll(hi-lo+1,801):100;
+  const {fields,stock,buildings}=initial();
+  const k={q,r,name:take(roots,802)+suffix[roll(suffix.length,803)],ruler:take(rulers,804),
+    traits:TRAITS.map((_,j)=>1+roll(100,820+j)),percent,fields,stock,buildings,
+    queue:null,last:t,next:t+DECISION_MS,history:[]};
+  // Reconstruct levels once. No ongoing catch-up or production multiplier.
+  for(let n=Math.round(progress*percent/100);n>0;n--){
+   const order=npcPlan(k,npcRates(k));
+   if(!order)break;
+   npcFinish(k,order);
+  }
+  return k;
+ });
+}
+function npcRates(k){
+ const rates={wood:25,clay:25,iron:25,crop:25};
+ for(const f of k.fields){
+  rates[f.type]+=YIELD[f.level]??Math.round(405*Math.pow(1.5,f.level-10));
+  rates.crop-=populationForLevel(FIELD_POP[f.type],f.level);
+ }
+ for(const id of Object.keys(BLD))rates.crop-=populationForLevel(BUILDING_POP[id],k.buildings[id]);
+ return rates;
+}
+const npcCap=(k,r)=>storageCap(k.buildings[r==='crop'?'granary':'warehouse']);
+function npcPlan(k,rates){
+ const [attack,def,economy,expand,diplomacy,trade]=k.traits.map(x=>x/100);
+ const b=k.buildings,orders=[];
+ const weights={main:1+expand*.4,warehouse:.75+trade*.4,granary:.7+economy*.35,
+  rally:.65+attack*.5,wall:.45+def,barracks:.55+attack,market:.45+(trade+diplomacy)*.5,
+  academy:.7+economy*.5,smithy:.5+(attack+def)*.4,stables:.55+expand*.6,
+  residence:.45+expand,workshop:.5+attack*.7};
+ const low=Math.min(...Object.values(rates));
+ for(const f of k.fields){
+  if(f.level>=20)continue;
+  const urgent=f.type==='crop'&&rates.crop<15;
+  const weight=1.35+economy*.85+(rates[f.type]===low ? .65 : 0);
+  orders.push({field:true,id:f.id,next:f.level+1,cost:price(f.type,f.level),
+   label:TYPES[f.type].name,score:urgent?100:weight/(1+f.level)});
+ }
+ for(const id of Object.keys(BLD)){
+  if(b[id]>=20||!typeReady(id,b))continue;
+  orders.push({id,next:b[id]+1,cost:buildingPrice(id,b[id]+1),label:BLD[id].name,
+   score:weights[id]/(1+b[id])});
+ }
+ orders.sort((a,b)=>b.score-a.score);
+ // Reserve resources for the chosen job. Upgrade storage first if necessary.
+ for(let order of orders){
+  for(let i=0;i<3&&order;i++){
+   const missing=RES.findIndex((r,j)=>order.cost[j]>npcCap(k,r));
+   if(missing<0)return order;
+   const store=missing===3?'granary':'warehouse';
+   order=orders.find(o=>o.id===store);
+  }
+ }
+ return null;
+}
+function npcFinish(k,o){
+ if(o.field)k.fields[o.id].level=o.next;
+ else k.buildings[o.id]=o.next;
+ k.queue=null;
+}
+function npcDecide(k,rates){
+ const o=npcPlan(k,rates);
+ if(!o)return 'Alle niveaus bereikt';
+ const need=RES.filter((r,i)=>k.stock[r]+1e-7<o.cost[i]);
+ const title=o.label+' '+o.next;
+ if(need.length)return 'Spaart voor '+title+' · '+need.map(r=>TYPES[r].resource).join(', ');
+ RES.forEach((r,i)=>k.stock[r]=Math.max(0,k.stock[r]-o.cost[i]));
+ k.queue={...o,start:k.last,end:k.last+buildDuration(o.next,k.buildings.main)};
+ return 'Gestart · '+title;
+}
+function advanceKingdoms(t){
+ for(const k of state.world.kingdoms){
+  if(t<=k.last)continue;
+  let rates=npcRates(k);
+  while(k.last<t){
+   const end=Math.min(t,k.next,k.queue?.end??Infinity);
+   for(const r of RES)k.stock[r]=Math.max(0,Math.min(npcCap(k,r),k.stock[r]+rates[r]*(end-k.last)/3600000));
+   k.last=end;
+   if(k.queue&&end===k.queue.end){npcFinish(k,k.queue);rates=npcRates(k);}
+   if(end===k.next){
+    const reason=k.queue?'Bouw loopt · '+k.queue.label+' '+k.queue.next:npcDecide(k,rates);
+    k.history.unshift({time:end,reason});k.history.length=Math.min(5,k.history.length);
+    k.next+=DECISION_MS;
+    if(reason==='Alle niveaus bereikt')k.next+=Math.floor((t-end)/DECISION_MS)*DECISION_MS;
+   }
+  }
+ }
+}
+function showKingdoms(){
+ const list=state.world.kingdoms;
+ modal(`<button class="small-btn" id="npc-back" data-change="${Math.min(...list.map(k=>k.next))}">‹ Spelbeheer</button>
+ <h2>🏰 Koninkrijken · ${list.length}</h2><p class="subtle">Testoverzicht inclusief onontdekte dorpen. Selecteer een heerser om mee te kijken.</p>
+ ${list.length<8?'<p>Onvoldoende vrije locaties voor acht startdorpen op vijf stappen afstand.</p>':''}
+ ${list.map((k,i)=>`<button class="npc-row" data-king="${i}"><strong>${safeText(k.ruler)} · ${safeText(k.name)}</strong><span>${k.q} | ${k.r} ›</span>
+ <small>${development(k)} niveaus · ${safeText(k.history[0]?.reason||'Eerste besluit volgt')}</small></button>`).join('')}`);
+ $('#npc-back').onclick=pkShowSettings;
+ document.querySelectorAll('[data-king]').forEach(btn=>btn.onclick=()=>showKing(+btn.dataset.king));
+}
+function showKing(i){
+ const k=state.world.kingdoms[i],rates=npcRates(k);
+ const timer=t=>`<b data-timer-end="${t}">${clockTime(t-now())}</b>`;
+ const row=(name,value)=>`<div class="stat">${name}<b>${value}</b></div>`;
+ modal(`<button class="small-btn" id="npc-list">‹ Alle koninkrijken</button>
+ <div id="king-view" data-index="${i}" data-change="${Math.min(k.next,k.queue?.end??Infinity)}">
+ <h2>${safeText(k.ruler)} · ${safeText(k.name)}</h2>
+ <p class="subtle">Hoofdstad (${k.q} | ${k.r}) · ${development(k)} niveaus</p>
+ <div class="pk-mission-box">${k.queue?safeText(k.queue.label)+' '+k.queue.next+' · '+timer(k.queue.end):safeText(k.history[0]?.reason||'Nog geen bouwopdracht')}
+ <br>Volgend besluit over ${timer(k.next)}</div>
+ <h3>Voorraad en productie</h3>
+ ${RES.map(r=>row(ICON[r]+' '+TYPES[r].resource,`<span data-stock="${r}">${fmt(k.stock[r])}</span> / ${fmt(npcCap(k,r))} · ${rates[r]>=0?'+':''}${fmt(rates[r])}/u`)).join('')}
+ <h3>Laatste beslissingen</h3>${k.history.map(h=>`<p class="subtle"><span data-ago="${h.time}">${clockTime(now()-h.time)}</span> geleden · ${safeText(h.reason)}</p>`).join('')||'<p>Nog geen beslissingen.</p>'}
+ <h3>Persoonlijkheid</h3>${TRAITS.map((n,j)=>row(n,k.traits[j])).join('')}
+ <h3>Velden</h3>${RES.map(r=>row(TYPES[r].name,k.fields.filter(f=>f.type===r).map(f=>f.level).join(' · '))).join('')}
+ <h3>Gebouwen</h3>${Object.keys(BLD).map(id=>row(BLD[id].name,k.buildings[id])).join('')}</div>`);
+ $('#npc-list').onclick=showKingdoms;
+ $('#modal').scrollTop=0;
+}
+function vacation(){
+ $('#app').inert=true;
+ modal(`<h2>🌙 Vakantiemodus</h2><p>De hele wereld staat stil. Ook als je het spel sluit, blijven alle timers gepauzeerd.</p>
+ <button class="action" id="resume">Spel hervatten</button><button class="small-btn" id="pause-backup">Back-up downloaden</button>`);
+ $('#closeModal').remove();
+ $('#pause-backup').onclick=pkDownloadBackup;
+ $('#resume').onclick=()=>{
+  offset+=Math.max(0,Date.now()-paused);
+  state.clockOffset=offset;paused=null;delete state.pausedAt;
+  $('#app').inert=false;save();closeModal();render();
+ };
+}
+
 function pkShowSettings(){
   modal(`<h2>⚙️ Spelbeheer</h2><p>Huidige versie: <strong>v${PK_APP_VERSION}</strong></p>
+  <button class="action" id="kingdoms">🏰 NPC-overzicht · testmenu</button>
+  <button class="small-btn" id="pause">🌙 Vakantiemodus inschakelen</button>
   <h3>💾 Spelstand veiligstellen</h3><p>Bewaar je hele koninkrijk als JSON-bestand. Je spelstand blijft ook op dit apparaat staan.</p>
   <button type="button" class="action" id="pk-export-save">Back-up downloaden</button>
   <p class="subtle">Terugzetten overschrijft de huidige spelstand. Maak dus eerst een back-up.</p>
@@ -1358,6 +1573,8 @@ function pkShowSettings(){
   <button type="button" class="small-btn" id="pk-check-update">Controleer op updates</button>
   <button type="button" class="action" id="pk-load-newest" style="margin-top:10px">Nieuwste versie laden</button>
   <p class="subtle">Je spelstand wordt niet gewist. Een nieuwe versie wordt vanaf GitHub geladen; offline werkt deze controle niet.</p>`);
+  $('#kingdoms').onclick=showKingdoms;
+  $('#pause').onclick=()=>{update();paused=Date.now();state.pausedAt=paused;save();vacation()};
   document.getElementById('pk-export-save').onclick=pkDownloadBackup;
   document.getElementById('pk-import-save').onchange=e=>pkImportBackup(e.target.files?.[0]);
   document.getElementById('pk-check-update').onclick=()=>pkCheckVersion(true);
