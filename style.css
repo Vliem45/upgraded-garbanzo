@@ -250,3 +250,20 @@
 #king-view .stat{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:5px 0;padding:7px 9px}
 #king-view .stat b{font-variant-numeric:tabular-nums}
 #pause,#pause-backup{margin-top:10px}
+
+/* Public player and village information */
+.pk-rank{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pk-rank h2{padding-right:34px}
+.pk-standing,.pk-town,.pk-total{width:100%;border:0;border-radius:10px;padding:12px 9px;margin:5px 0;background:#e4d3ae;color:var(--ink);font:inherit;text-align:left;align-items:center}
+.pk-standing{display:grid;grid-template-columns:22px minmax(0,1fr) 48px 66px;gap:4px;font-size:14px}
+.pk-standing>:nth-child(3){text-align:center}
+.pk-standing>:last-child{text-align:right}
+.pk-standing.pk-label{font-size:12px;background:none;padding-block:4px}
+.pk-standing.pk-mine,.pk-total{background:#304937;color:#fff2cf}
+.pk-town,.pk-total{display:flex;justify-content:space-between;gap:10px}
+.pk-town small{display:block;margin-top:3px}
+.pk-town>:last-child{white-space:nowrap}
+.pk-rank button{cursor:pointer}
+.pk-rank button:active{filter:brightness(.93)}
+.pk-rank .action{margin-top:12px}
+@media(max-width:370px){.top{padding-inline:10px}.brand .eyebrow{letter-spacing:1px;font-size:9px}.pk-standing{font-size:13px;padding-inline:5px;grid-template-columns:16px minmax(0,1fr) 43px 60px}}

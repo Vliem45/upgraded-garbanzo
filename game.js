@@ -1,7 +1,7 @@
 /* Project Kingdom — game rules and data. Visual presentation lives in style.css. */
 'use strict';
 const KEY='project-kingdom-save-v01';
-const PK_APP_VERSION='0.13.0'; // Kolonisatie en meerdere dorpen.
+const PK_APP_VERSION='0.13.0a'; // Kolonisatie en meerdere dorpen.
 const PK_VERSION_ENDPOINT='version.json';
 const TYPES={
   wood:{name:'Houthakker',resource:'Hout',icon:'🌲',field:'wood',base:[10,25,25,15]},
@@ -402,7 +402,7 @@ function renderResources(){
   el.innerHTML=RES.map(r=>`<button class="resource ${state.stock[r]>=availableCap(r)?'full':''}" data-res="${r}"><span class="emoji">${ICON[r]}</span><span class="num">${fmt(state.stock[r])}</span><span class="cap">/ ${fmt(availableCap(r))}</span>${r==='crop'?`<span class="pk-crop-net ${net<0?'pk-negative':'pk-positive'}">${net>=0?'+':''}${fmt(net)}/u</span>`:''}</button>`).join('');
   const p=$('#productionPanel');
   p.classList.toggle('hidden',!resourceOpen);
-  if(resourceOpen==='crop')p.innerHTML=`<b>🌾 Graanbalans</b><div>Brutoproductie: <b>+${fmt(perHour('crop'))}/u</b></div><div>Gebouwen: <b>−${fmt(buildingPopulation())}/u</b></div><div>Landerijen: <b>−${fmt(fieldPopulation())}/u</b></div><div>Troepen: <b>−${fmt(upkeepPerHour())}/u</b></div><div>Netto: <b class="${net<0?'pk-negative':'pk-positive'}">${net>=0?'+':''}${fmt(net)}/u</b></div><div>Bevolking: <b>${fmt(population())}</b></div>${net<0&&state.stock.crop<=0?'<div class="pk-negative">⚠️ Hongersnood: troepen sterven geleidelijk.</div>':''}`;
+  if(resourceOpen==='crop')p.innerHTML=`<b>🌾 Graanbalans</b><div>Brutoproductie: <b>+${fmt(perHour('crop'))}/u</b></div><div>Gebouwen: <b>−${fmt(buildingPopulation())}/u</b></div><div>Landerijen: <b>−${fmt(fieldPopulation())}/u</b></div><div>Troepen: <b>−${fmt(upkeepPerHour())}/u</b></div><div>Netto: <b class="${net<0?'pk-negative':'pk-positive'}">${net>=0?'+':''}${fmt(net)}/u</b></div><div>Populatie: <b>${fmt(population())}</b></div>${net<0&&state.stock.crop<=0?'<div class="pk-negative">⚠️ Hongersnood: troepen sterven geleidelijk.</div>':''}`;
   else if(resourceOpen)p.innerHTML=`${ICON[resourceOpen]} <b>${TYPES[resourceOpen].resource}</b> · +${fmt(perHour(resourceOpen))} per uur · opslag ${fmt(state.stock[resourceOpen])} / ${fmt(availableCap(resourceOpen))}`;
   el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{resourceOpen=resourceOpen===b.dataset.res?null:b.dataset.res;renderResources()}));
 }
@@ -847,7 +847,6 @@ function setupWorld(){
       ctx.beginPath();ctx.arc(x+14,y-19,10,0,Math.PI*2);ctx.fillStyle='#883931';ctx.fill();ctx.strokeStyle='#ffda91';ctx.lineWidth=1.5;ctx.stroke();
       ctx.fillStyle='#fff0c1';ctx.font='bold 15px serif';ctx.textAlign='center';ctx.fillText('♛',x+14,y-14);
     }
-    if(visible&&villageAt(q,r)){ctx.fillStyle='#f1d595';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.fillText(villageAt(q,r).name,x,y+33)}
     if(mapSelection&&mapSelection.q===q&&mapSelection.r===r){ctx.beginPath();ctx.ellipse(x,y,29,27,0,0,Math.PI*2);ctx.strokeStyle='#ffe7aa';ctx.lineWidth=2.5;ctx.stroke()}
   }
   for(const m of state.world.colonyMissions||[]){const spot=at(m.q,m.r);ctx.font='20px system-ui';ctx.textAlign='center';ctx.fillStyle='#f8dba2';ctx.fillText('🏡',spot.x,spot.y-10);}
@@ -943,9 +942,7 @@ function showWorldTile(q,r){
  const bindScout=()=>{if(!can)return;const button=$('#sendScout'),sel=$('#pk-scout-type'),input=$('#pk-scout-count'),eta=$('#pk-scout-eta');if(button)button.onclick=()=>dispatchScout(q,r);if(sel)sel.onchange=()=>{const available=scoutAvailable(sel.value);input.max=available;input.value=Math.min(Number(input.value)||1,available);eta.textContent=`Reistijd heen: ${clockTime(path.length*expeditionStepMs(sel.value))}`;};};
  if(!known){modal(`<h2>🌫️ Onbekend gebied</h2><p>Dit terrein is nog niet verkend.</p><p class="subtle">${can?'Verkenners keren automatisch terug. Je ontvangt pas na terugkomst een rapport.':'Ontdek eerst de aangrenzende hexagons, of wacht tot je verkenners terug zijn.'}</p>${expedition}`);bindScout();return;}
  const t=worldTerrain(q,r),o=oasisByCoord(q,r),scouted=state.world.scouted[oasisKey(q,r)];
- const neighbor=npcAt(q,r);
- if(neighbor){modal(`<h2>♛ ${safeText(neighbor.name)}</h2><p>Hoofdstad van ${safeText(neighbor.ruler)} · ${q} | ${r}</p><p class="subtle">Onafhankelijk koninkrijk. Aanvallen en diplomatie zijn nog niet beschikbaar.</p>`);return;}
- if(t.kind==='village'){const v=villageAt(q,r);modal(`<h2>🏰 ${safeText(v.name)}</h2><p>Je eigen nederzetting (${q} | ${r}).</p><button class="action" id="pk-open-map-village" ${v.id===state.activeVillageId?'disabled':''}>Naar dit dorp</button>`);const btn=$('#pk-open-map-village');if(btn)btn.onclick=()=>switchVillage(v.id);return;}
+ if(t.kind==='village'){showTown(q,r);return;}
  if(t.kind==='water'){modal(`<h2>Water</h2><p>Coördinaten: ${q} | ${r}</p><p>Op water kun je geen dorp stichten.</p>${expedition}`);bindScout();return;}
  if(!o){const fields=fieldDistribution(q,r),eligible=canFoundAt(q,r),slots=residenceSlots()>state.colonists.usedSlots,ready=eligible&&slots&&state.research.done.colonist&&state.colonists.count>=3&&enough(COLONY_FOUNDING_COST);modal(`<h2>${t.name}</h2><p>Terrein: ${t.name.toLowerCase()}</p><p>Coördinaten: ${q} | ${r}</p><h3>🏡 Grondstofverdeling voor een nieuw dorp</h3>${fieldDistributionHtml(fields)}<p class="subtle">${eligible?'Geschikte dorpslocatie':'Niet geschikt: water, oase, bestaand dorp of minder dan 2 hexagonstappen afstand.'}</p><p>Stichtingskosten: 2.000 per grondstof, naast drie kolonisten.</p>${costHtml(COLONY_FOUNDING_COST)}<button class="action" id="pk-found-village" ${ready?'':'disabled'}>${ready?'🏘️ Nieuw dorp stichten':!eligible?'Niet geschikt':!slots?'Geen vrije kolonisatieplaats':!state.research.done.colonist?'Kolonisten nog niet onderzocht':state.colonists.count<3?'Drie kolonisten nodig':'Onvoldoende grondstoffen'}</button>${expedition}`);const founding=$('#pk-found-village');if(founding)founding.onclick=()=>foundNewVillage(q,r);bindScout();return;}
  if(!scouted&&o.owner!=='player'){
@@ -981,6 +978,7 @@ function render(){
     if(screen==='map'){setupWorld();const reports=document.getElementById('pk-map-reports');if(reports)reports.onclick=showReports;}
   }
   renderQueue();
+  if(publicView&&publicView.signature!==JSON.stringify(standings()))publicView.refresh();
   refreshLiveTimers();
   if(screen==='map'){
     const status=$('#scoutStatus');
@@ -995,13 +993,13 @@ function render(){
   document.querySelectorAll('[data-building]').forEach(b=>b.addEventListener('click',()=>showBuilding(b.dataset.building)));
   document.querySelectorAll('[data-plot]').forEach(b=>b.addEventListener('click',()=>showPlot(+b.dataset.plot)));
 }
-function modal(html){$('#modal').innerHTML=`<button class="close" aria-label="Sluiten" id="closeModal">✕</button>`+html;$('#modalBackdrop').classList.remove('hidden');$('#closeModal').onclick=closeModal}
+function modal(html){publicView=null;$('#modal').innerHTML=`<button class="close" aria-label="Sluiten" id="closeModal">✕</button>`+html;$('#modalBackdrop').classList.remove('hidden');$('#closeModal').onclick=closeModal}
 function showRenameVillage(){
  modal(`<h2>🏡 Dorp hernoemen</h2><p>Kies een naam voor je dorp (maximaal 24 tekens).</p><form id="villageRenameForm"><input class="village-name-input" id="villageNameInput" maxlength="24" required value="${safeText(villageName())}" aria-label="Dorpsnaam"><p class="subtle" id="villageNameError"></p><button type="submit" class="action">Naam opslaan</button></form>`);
  const input=$('#villageNameInput');input.focus();input.select();
  $('#villageRenameForm').onsubmit=e=>{e.preventDefault();const name=input.value.trim();if(!name||name.length>24){$('#villageNameError').textContent='Vul een naam in van maximaal 24 tekens.';return;}state.villageName=name;save();closeModal();render();};
 }
-function closeModal(){if(paused!==null)return;$('#modalBackdrop').classList.add('hidden')}
+function closeModal(){publicView=null;if(paused!==null)return;$('#modalBackdrop').classList.add('hidden')}
 // Project Kingdom v0.10.1: estimate affordability using current production.
 function affordability(cost){
   const missing=RES.map((r,i)=>({r,needed:cost[i],have:state.stock[r],rate:r==='crop'?cropNet():perHour(r),cap:availableCap(r)}));
@@ -1447,9 +1445,9 @@ function npcRates(k){
  const rates={wood:25,clay:25,iron:25,crop:25};
  for(const f of k.fields){
   rates[f.type]+=YIELD[f.level]??Math.round(405*Math.pow(1.5,f.level-10));
-  rates.crop-=populationForLevel(FIELD_POP[f.type],f.level);
+
  }
- for(const id of Object.keys(BLD))rates.crop-=populationForLevel(BUILDING_POP[id],k.buildings[id]);
+ rates.crop-=residents(k);
  return rates;
 }
 const npcCap=(k,r)=>storageCap(k.buildings[r==='crop'?'granary':'warehouse']);
@@ -1518,13 +1516,80 @@ function advanceKingdoms(t){
   }
  }
 }
+// Public standings never expose hidden coordinates, orders or military information.
+function residents(v){
+ if(!v)return 0;
+ return v.fields.reduce((sum,f)=>sum+populationForLevel(FIELD_POP[f.type],f.level),0)
+  +Object.keys(BUILDING_POP).reduce((sum,id)=>sum+populationForLevel(BUILDING_POP[id],v.buildings[id]||0),0);
+}
+function standings(){
+ const town=(v,data,capital,own)=>({
+  name:v.name,id:v.id,capital,people:residents(data),
+  coords:own||state.world.discovered.includes(oasisKey(v.q,v.r))?v.q+' | '+v.r:null
+ });
+ const mine=state.villageRegistry.map(v=>town(v,v.id===state.activeVillageId?state:
+  state.otherVillages.find(x=>x.id===v.id),v.id===0,true));
+ const rows=[{key:-1,name:'Jij',towns:mine},...state.world.kingdoms.map((k,key)=>({
+  key,name:k.ruler,towns:[town(k,k,true,false)]
+ }))];
+ for(const row of rows)row.people=row.towns.reduce((sum,t)=>sum+t.people,0);
+ rows.sort((a,b)=>b.people-a.people||a.name.localeCompare(b.name,'nl'));
+ rows.forEach((row,i)=>row.rank=i&&rows[i-1].people===row.people?rows[i-1].rank:i+1);
+ return rows;
+}
+let publicView=null;
+function openStandings(key=null,origin=null,retain=false){
+ const rows=standings(),me=rows.find(r=>r.key===-1);
+ const selected=rows.find(r=>r.key===key);
+ const scroll=retain?$('#modal').scrollTop:0;
+ if(key===null){
+  modal(`<section class="pk-rank"><h2>🏆 Ranglijst</h2>
+   <p>Je staat op plek <b>${me.rank} van ${rows.length}</b> met ${fmt(me.people)} inwoners.</p>
+   <div class="pk-standing pk-label"><span>#</span><span>Speler</span><span>Dorpen</span><span>Populatie</span></div>
+   ${rows.map(r=>`<button class="pk-standing ${r.key===-1?'pk-mine':''}" data-profile="${r.key}"><b>${r.rank}</b><strong>${safeText(r.name)}</strong><span>${r.towns.length}</span><b>${fmt(r.people)}</b></button>`).join('')}
+   <p class="subtle">Tik op een speler voor alle dorpen. Alleen inwoners van gebouwen en landerijen tellen mee.</p></section>`);
+  document.querySelectorAll('[data-profile]').forEach(btn=>btn.onclick=()=>openStandings(Number(btn.dataset.profile)));
+ }else if(selected){
+  const r=selected;
+  modal(`<section class="pk-rank"><button id="pk-rank-back" class="small-btn">‹ ${origin?'Dorp':'Ranglijst'}</button>
+   <h2>${key===-1?'Mijn profiel':safeText(r.name)}</h2>
+   <p>Rang <b>${r.rank}</b> van ${rows.length} · ${r.towns.length} ${r.towns.length===1?'dorp':'dorpen'}</p>
+   <div class="pk-total">Totale populatie <b>${fmt(r.people)}</b></div>
+   <h3>Dorpen</h3>${r.towns.map(t=>`<div class="pk-town"><div><strong>${safeText(t.name)}</strong><small>${t.capital?'Hoofdstad · ':''}${t.coords||'Locatie onbekend'}</small></div><b>${fmt(t.people)} inw.</b></div>`).join('')}
+   ${origin?'<button class="action" id="pk-full-rank">Bekijk ranglijst</button>':''}</section>`);
+  $('#pk-rank-back').onclick=()=>origin?showWorldTile(origin.q,origin.r):openStandings();
+  if(origin)$('#pk-full-rank').onclick=()=>openStandings();
+ }
+ publicView={signature:JSON.stringify(rows),refresh:()=>openStandings(key,origin,true)};
+ $('#modal').scrollTop=scroll;
+}
+function showTown(q,r){
+ const v=villageAt(q,r),k=npcAt(q,r);
+ const key=v?-1:state.world.kingdoms.indexOf(k);
+ const rows=standings(),owner=rows.find(row=>row.key===key);
+ const t=owner.towns.find(x=>!v||x.id===v.id);
+ modal(`<section class="pk-rank"><h2>${v?'🏰':'♛'} ${safeText(t.name)}</h2>
+  <p>${t.capital?'Hoofdstad':'Dorp'} · ${q} | ${r}</p>
+  <div class="pk-total">Populatie <b>${fmt(t.people)}</b></div>
+  <button class="pk-town" id="pk-owner"><strong>${safeText(owner.name)}</strong><span>Bekijk profiel ›</span></button>
+  ${v?'<button class="action" id="pk-open-map-village">Naar dit dorp</button>':''}</section>`);
+ $('#pk-owner').onclick=()=>openStandings(key,{q,r});
+ if(v)$('#pk-open-map-village').onclick=()=>{
+  if(v.id!==state.activeVillageId)switchVillage(v.id);
+  else{closeModal();screen='village';render();}
+ };
+ publicView={signature:JSON.stringify(rows),refresh:()=>showTown(q,r)};
+ $('#modal').scrollTop=0;
+}
+$('#pk-ranking').onclick=()=>{update();openStandings()};
+
 function showKingdoms(){
  const list=state.world.kingdoms;
  modal(`<button class="small-btn" id="npc-back" data-change="${Math.min(...list.map(k=>k.next))}">‹ Spelbeheer</button>
  <h2>🏰 Koninkrijken · ${list.length}</h2><p class="subtle">Testoverzicht inclusief onontdekte dorpen. Selecteer een heerser om mee te kijken.</p>
  ${list.length<8?'<p>Onvoldoende vrije locaties voor acht startdorpen op vijf stappen afstand.</p>':''}
  ${list.map((k,i)=>`<button class="npc-row" data-king="${i}"><strong>${safeText(k.ruler)} · ${safeText(k.name)}</strong><span>${k.q} | ${k.r} ›</span>
- <small>${development(k)} niveaus · ${safeText(k.history[0]?.reason||'Eerste besluit volgt')}</small></button>`).join('')}`);
+ <small>Populatie ${fmt(residents(k))} · ${safeText(k.history[0]?.reason||'Eerste besluit volgt')}</small></button>`).join('')}`);
  $('#npc-back').onclick=pkShowSettings;
  document.querySelectorAll('[data-king]').forEach(btn=>btn.onclick=()=>showKing(+btn.dataset.king));
 }
@@ -1535,7 +1600,7 @@ function showKing(i){
  modal(`<button class="small-btn" id="npc-list">‹ Alle koninkrijken</button>
  <div id="king-view" data-index="${i}" data-change="${Math.min(k.next,k.queue?.end??Infinity)}">
  <h2>${safeText(k.ruler)} · ${safeText(k.name)}</h2>
- <p class="subtle">Hoofdstad (${k.q} | ${k.r}) · ${development(k)} niveaus</p>
+ <p class="subtle">Hoofdstad (${k.q} | ${k.r}) · Populatie ${fmt(residents(k))}</p>
  <div class="pk-mission-box">${k.queue?safeText(k.queue.label)+' '+k.queue.next+' · '+timer(k.queue.end):safeText(k.history[0]?.reason||'Nog geen bouwopdracht')}
  <br>Volgend besluit over ${timer(k.next)}</div>
  <h3>Voorraad en productie</h3>
