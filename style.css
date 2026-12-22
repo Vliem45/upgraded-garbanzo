@@ -267,3 +267,6 @@
 .pk-rank button:active{filter:brightness(.93)}
 .pk-rank .action{margin-top:12px}
 @media(max-width:370px){.top{padding-inline:10px}.brand .eyebrow{letter-spacing:1px;font-size:9px}.pk-standing{font-size:13px;padding-inline:5px;grid-template-columns:16px minmax(0,1fr) 43px 60px}}
+#king-view .stat b{max-width:100%;overflow-wrap:anywhere}
+#king-view .pk-mission-box{line-height:1.45;overflow-wrap:anywhere}
+#king-view [data-timer-end]{white-space:nowrap;font-variant-numeric:tabular-nums}

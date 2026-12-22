@@ -1,7 +1,7 @@
 /* Project Kingdom — game rules and data. Visual presentation lives in style.css. */
 'use strict';
 const KEY='project-kingdom-save-v01';
-const PK_APP_VERSION='0.13.0a'; // Kolonisatie en meerdere dorpen.
+const PK_APP_VERSION='0.13.1'; // Kolonisatie en meerdere dorpen.
 const PK_VERSION_ENDPOINT='version.json';
 const TYPES={
   wood:{name:'Houthakker',resource:'Hout',icon:'🌲',field:'wood',base:[10,25,25,15]},
@@ -20,8 +20,8 @@ const fmt=n=>Math.floor(n).toLocaleString('nl-NL');
 const duration=n=>Math.round(20*Math.pow(1.55,n-1))*1000;
 const speedFactor=level=>Math.pow(.95,Math.max(0,(level||1)-1));
 const buildDuration=(n,main=state.buildings.main)=>Math.max(1000,Math.round(duration(n)*speedFactor(main||1)));
-const trainDuration=ms=>Math.max(1000,Math.round(ms*speedFactor(state.buildings.barracks||1)));
-const researchDuration=ms=>Math.max(1000,Math.round(ms*speedFactor(state.buildings.academy||1)));
+const trainDuration=(ms,building=state.buildings.barracks)=>Math.max(1000,Math.round(ms*speedFactor(building||1)));
+const researchDuration=(ms,building=state.buildings.academy)=>Math.max(1000,Math.round(ms*speedFactor(building||1)));
 const initial=()=>({
   version:1,
   plots:{},
@@ -105,9 +105,9 @@ const INFANTRY={
  catapult:{name:'Katapult',icon:'🏗️',cost:[850,600,750,200],ms:2700000,researchMs:5400000,attack:40,inf:15,cav:10,speed:3,carry:0,upkeep:6,workshop:5,academy:10,siege:true}
 };
 const unitIconHtml=id=>INFANTRY[id]?.icon?.startsWith('assets/')?`<img src="${INFANTRY[id].icon}" width="28" height="28" alt="">`:`<span class="pk-emoji-unit">${INFANTRY[id]?.icon||'⚔️'}</span>`;
-const unitEffectiveStat=(id,stat)=>{const base=INFANTRY[id]?.[stat]||0;return base*(1+.01*(state.smithyResearch?.levels?.[id]||0));};
+const unitEffectiveStat=(id,stat,levels=state.smithyResearch?.levels)=>{const base=INFANTRY[id]?.[stat]||0;return base*(1+.01*(levels?.[id]||0));};
 // Wall fortifies only village defense. Oasis wildlife never benefits from a player's wall.
-const wallFactor=()=>Math.pow(1.035,Math.max(0,Math.min(20,state.buildings.wall||0)));
+const wallFactor=(level=state.buildings.wall)=>Math.pow(1.035,Math.max(0,Math.min(20,level||0)));
 // Siege resolution for future village battles. Only surviving engines of a victorious
 // attacker can damage structures; this deliberately is NOT called for oases.
 function siegeDamageOnVictory(survivors,targetBuildings,targetId){
@@ -130,7 +130,7 @@ function initSmithyResearch(){
  if(!Array.isArray(state.smithyResearch.queue))state.smithyResearch.queue=[];
 }
 const smithyResearchCost=(id,level)=>INFANTRY[id].cost.map(v=>Math.ceil(v*2*Math.pow(1.2,level-1)));
-const smithyResearchMs=level=>Math.max(1000,Math.round(1200000*Math.pow(1.15,level-1)*speedFactor(state.buildings.smithy||1)));
+const smithyResearchMs=(level,building=state.buildings.smithy)=>Math.max(1000,Math.round(1200000*Math.pow(1.15,level-1)*speedFactor(building||1)));
 function resolveSmithyResearch(at){
  initSmithyResearch();
  while(state.smithyResearch.queue.length&&state.smithyResearch.queue[0].end<=at){
@@ -145,8 +145,8 @@ const COLONIST_RESEARCH_COST=[4000,4000,3000,2000];
 const COLONY_FOUNDING_COST=[2000,2000,2000,2000];
 const COLONIST_TRAIN_MS=3600000;
 const COLONIST_SPEED=5;
-const colonistPrerequisites=()=> (state.buildings.residence||0)>=10&&(state.buildings.academy||0)>=15&&(state.buildings.main||0)>=15;
-const residenceSlots=()=> (state.buildings.residence||0)>=20?2:(state.buildings.residence||0)>=10?1:0;
+const colonistPrerequisites=(b=state.buildings)=> (b.residence||0)>=10&&(b.academy||0)>=15&&(b.main||0)>=15;
+const residenceSlots=(b=state.buildings)=> (b.residence||0)>=20?2:(b.residence||0)>=10?1:0;
 // usedSlots includes expeditions already underway, so do not count them twice.
 const colonistTrainingSpace=()=>Math.max(0,3*(residenceSlots()-state.colonists.usedSlots)-state.colonists.count-state.colonists.training.length);
 const colonistTrainMs=()=>Math.max(1000,Math.round(COLONIST_TRAIN_MS*speedFactor(state.buildings.residence||1)));
@@ -160,7 +160,7 @@ function resolveResearch(at){
  initResearch();const q=state.research.queue;
  if(q&&q.end<=at){if(INFANTRY[q.type]||q.type==='colonist')state.research.done[q.type]=true;state.research.queue=null;}
 }
-function researchRequirements(def){return (!def.barracks||(state.buildings.barracks||0)>=def.barracks)&&(!def.stables||(state.buildings.stables||0)>=def.stables)&&(state.buildings.academy||0)>=def.academy&&(!def.smithy||(state.buildings.smithy||0)>=def.smithy)&&(!def.workshop||(state.buildings.workshop||0)>=def.workshop)}
+function researchRequirements(def,b=state.buildings){return (!def.barracks||(b.barracks||0)>=def.barracks)&&(!def.stables||(b.stables||0)>=def.stables)&&(b.academy||0)>=def.academy&&(!def.smithy||(b.smithy||0)>=def.smithy)&&(!def.workshop||(b.workshop||0)>=def.workshop)}
 const UNIT_ICON_SCOUT='assets/unit-scout.png';
 const HORSE_SCOUT={name:'Bereden verkenner',icon:'🐎',cost:[200,150,250,100],ms:900000,researchMs:2700000,attack:0,inf:15,cav:10,speed:18,carry:50,upkeep:2};
 const SCOUT_TYPES={scout:{name:'Verkenner',icon:'🥾',speed:9,vision:1,upkeep:1},horse:{name:'Bereden verkenner',icon:'🐎',speed:18,vision:2,upkeep:2}};
@@ -1298,7 +1298,7 @@ function showBuilding(id){
 function validKingdom(k){
  const lv=n=>Number.isInteger(n)&&n>=0&&n<=20;
  const o=k?.queue;
- return !!k&&Number.isInteger(k.q)&&Number.isInteger(k.r)&&Math.abs(k.q)<=10&&Math.abs(k.r)<=10
+ return !!k&&validMilitary(k)&&Number.isInteger(k.q)&&Number.isInteger(k.r)&&Math.abs(k.q)<=10&&Math.abs(k.r)<=10
   &&typeof k.name==='string'&&typeof k.ruler==='string'
   &&Array.isArray(k.traits)&&k.traits.length===6&&k.traits.every(n=>Number.isInteger(n)&&n>=1&&n<=100)
   &&Array.isArray(k.history)&&k.history.length<=5&&k.history.every(h=>h&&Number.isFinite(h.time)&&typeof h.reason==='string')
@@ -1447,7 +1447,7 @@ function npcRates(k){
   rates[f.type]+=YIELD[f.level]??Math.round(405*Math.pow(1.5,f.level-10));
 
  }
- rates.crop-=residents(k);
+ rates.crop-=residents(k)+forceUpkeep(k);
  return rates;
 }
 const npcCap=(k,r)=>storageCap(k.buildings[r==='crop'?'granary':'warehouse']);
@@ -1461,7 +1461,7 @@ function npcPlan(k,rates){
  const low=Math.min(...Object.values(rates));
  for(const f of k.fields){
   if(f.level>=20)continue;
-  const urgent=f.type==='crop'&&rates.crop<15;
+  const urgent=f.type==='crop'&&rates.crop<(k.military?25:15);
   const weight=1.35+economy*.85+(rates[f.type]===low ? .65 : 0);
   orders.push({field:true,id:f.id,next:f.level+1,cost:price(f.type,f.level),
    label:TYPES[f.type].name,score:urgent?100:weight/(1+f.level)});
@@ -1498,22 +1498,172 @@ function npcDecide(k,rates){
  k.queue={...o,start:k.last,end:k.last+buildDuration(o.next,k.buildings.main)};
  return 'Gestart · '+title;
 }
+// The budget is a spending ceiling, never a second resource stock.
+const forces={
+ ...INFANTRY,
+ scout:{name:'Verkenner',cost:SCOUT_COST,ms:SCOUT_TRAIN_MS,upkeep:1,barracks:1},
+ horse:{...HORSE_SCOUT,academy:5,stables:1},
+ colonist:{name:'Kolonist',cost:COLONIST_COST,ms:COLONIST_TRAIN_MS,researchMs:7200000,upkeep:0}
+};
+const forceIds=Object.keys(forces);
+const facility=id=>id==='colonist'?'residence':forces[id].stables?'stables':forces[id].workshop?'workshop':'barracks';
+const forceMap=fn=>Object.fromEntries(forceIds.map(id=>[id,fn(id)]));
+const supplies=fn=>Object.fromEntries(RES.map((r,i)=>[r,fn(r,i)]));
+function doctrine(k){
+ const [a,d,e,x]=k.traits.map(n=>n/100);
+ const share=Math.min(.60,Math.max(.15,.295+.30*a+.10*d-.29*e));
+ const reserve=.10+.06*d+.045*x;
+ const weights={spear:8+30*d+11*e,bow:4+21*d,sword:7+12*a,axe:2+31*a*a,
+  german:2+16*x+6*a,noble:2+11*a+4*d,ram:1+4*a,catapult:1+3*a,
+  scout:3+5*x,horse:2+8*x};
+ const sum=Object.values(weights).reduce((n,v)=>n+v,0);
+ const total=Math.ceil(residents(k)*(.20+1.6*share+.25*x));
+ const targets=forceMap(id=>id==='colonist'?3*residenceSlots(k.buildings):Math.ceil(total*weights[id]/sum));
+ return {share,reserve,targets};
+}
+function enlist(k){
+ const {share}=doctrine(k);
+ k.military={units:forceMap(()=>0),done:{scout:true},levels:forceMap(()=>0),jobs:[],
+  credit:supplies(r=>k.stock[r]*share),note:'Eerste militaire besluit volgt'};
+}
+function validMilitary(k){
+ const m=k.military;
+ if(m===undefined)return true;
+ const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000;
+ return !!m&&typeof m.note==='string'&&m.done?.scout===true&&
+  RES.every(r=>Number.isFinite(m.credit?.[r])&&m.credit[r]>=0)&&
+  forceIds.every(id=>count(m.units?.[id])&&count(m.levels?.[id])&&m.levels[id]<=20&&
+   (m.done[id]===undefined||typeof m.done[id]==='boolean'))&&
+  Array.isArray(m.jobs)&&m.jobs.length<=6&&new Set(m.jobs.map(j=>j?.slot)).size===m.jobs.length&&
+  m.jobs.every(j=>j&&forceIds.includes(j.id)&&Number.isSafeInteger(j.end)&&j.end>k.last&&
+   (j.slot==='academy'||(j.slot==='smithy'&&Object.hasOwn(INFANTRY,j.id)&&count(j.level)&&j.level>0&&j.level<=20)||
+    (j.slot===facility(j.id)&&count(j.left)&&j.left>0&&j.left<=500&&Number.isSafeInteger(j.ms)&&j.ms>=1000)));
+}
+const forceUpkeep=k=>k.military?forceIds.reduce((n,id)=>n+k.military.units[id]*forces[id].upkeep,0):0;
+const nextMilitary=k=>Math.min(...(k.military?.jobs||[]).map(j=>j.end));
+function finishOrders(k){
+ const m=k.military;
+ m.jobs=m.jobs.filter(j=>{
+  if(j.end>k.last)return true;
+  if(j.slot==='academy')m.done[j.id]=true;
+  else if(j.slot==='smithy')m.levels[j.id]=j.level;
+  else{
+   m.units[j.id]++;
+   if(--j.left){j.end+=j.ms;return true;}
+  }
+  return false;
+ });
+}
+function militaryDecision(k,rates,plan){
+ const m=k.military,b=k.buildings,{targets,reserve}=plan;
+ const busy=slot=>m.jobs.some(j=>j.slot===slot);
+ const eligible=id=>id==='colonist'?colonistPrerequisites(b):id==='scout'?b.barracks>=1:researchRequirements(forces[id],b);
+ const pending=m.jobs.reduce((n,j)=>n+(j.left||0)*forces[j.id].upkeep,0);
+ // Leave room for the current building and the next decision.
+ let food=Math.floor(rates.crop-pending-15);
+ const started=[];
+ let saving='';
+ function buy(job,cost,ms,limit=1){
+  if(cost.some((v,i)=>v>npcCap(k,RES[i])*(1-reserve)))return false;
+  const qty=Math.min(limit,...RES.map((r,i)=>Math.floor((Math.min(m.credit[r],k.stock[r]*(1-reserve))+1e-7)/cost[i])));
+  if(qty<1){
+   saving=BLD[job.slot].name+' · '+forces[job.id].name;
+   return false;
+  }
+  RES.forEach((r,i)=>{
+   k.stock[r]=Math.max(0,k.stock[r]-qty*cost[i]);
+   m.credit[r]=Math.max(0,m.credit[r]-qty*cost[i]);
+  });
+  const training=job.slot===facility(job.id);
+  if(training){job.left=qty;job.ms=ms;food-=qty*forces[job.id].upkeep;}
+  m.jobs.push({...job,end:k.last+ms});
+  started.push(BLD[job.slot].name+' · '+(training?qty+'× ':'')+forces[job.id].name+(job.level?' '+job.level:''));
+  return true;
+ }
+ if(!busy('academy')){
+  const id=forceIds.filter(id=>!m.done[id]&&eligible(id)).sort((a,b)=>targets[b]-targets[a])[0];
+  if(id){
+   const def=forces[id];
+   buy({slot:'academy',id},id==='colonist'?COLONIST_RESEARCH_COST:researchCost(def),researchDuration(def.researchMs,b.academy));
+  }
+ }
+ if(!saving&&!busy('smithy')){
+  const id=Object.keys(INFANTRY).filter(id=>m.done[id]&&m.levels[id]<b.smithy&&m.units[id]>=5*(m.levels[id]+1))
+   .sort((a,b)=>m.units[b]/(1+m.levels[b])-m.units[a]/(1+m.levels[a]))[0];
+  if(id){
+   const level=m.levels[id]+1;
+   buy({slot:'smithy',id,level},smithyResearchCost(id,level),smithyResearchMs(level,b.smithy));
+  }
+ }
+ // Unit types furthest below their intended share have priority.
+ const priority=id=>(targets[id]-m.units[id])/Math.max(1,targets[id]);
+ const options=forceIds.filter(id=>m.done[id]&&eligible(id)&&m.units[id]<targets[id])
+  .sort((a,b)=>priority(b)-priority(a)||targets[b]-targets[a]);
+ for(const id of options){
+  if(saving)break;
+  const slot=facility(id),def=forces[id];
+  if(busy(slot))continue;
+  const ms=trainDuration(def.ms,b[slot]);
+  const limit=Math.min(targets[id]-m.units[id],Math.ceil(1800000/ms),def.upkeep?Math.floor(food/def.upkeep):1);
+  if(limit>0)buy({slot,id},def.cost,ms,limit);
+ }
+ m.note=started.join(' · ')||(saving?'Spaart voor '+saving:food<1?'Eerst meer graan produceren':
+  m.jobs.length?'Opdrachten in uitvoering':!b.barracks?'Wacht op de kazerne':'Wacht op uitbreiding of nieuw onderzoek');
+ return started.length?m.note:'';
+}
+function armyOverview(k,row,timer){
+ const m=k.military;
+ if(!m)return '';
+ const {share,reserve}=doctrine(k);
+ const power=stat=>Object.keys(INFANTRY).reduce((n,id)=>n+m.units[id]*unitEffectiveStat(id,stat,m.levels),0);
+ const defense=stat=>(power(stat)+10*k.buildings.wall)*wallFactor(k.buildings.wall);
+ const total=forceIds.reduce((n,id)=>n+(id==='colonist'?0:m.units[id]),0);
+ return `<h3>Militair overzicht</h3>
+ ${row('Troepen',fmt(total))}${row('Graanverbruik',fmt(forceUpkeep(k))+'/u')}
+ ${row('Aanval',fmt(power('attack')))}${row('Stadsmuur','Niveau '+k.buildings.wall)}
+ ${row('Tegen infanterie',fmt(defense('inf')))}${row('Tegen cavalerie',fmt(defense('cav')))}
+ <p class="subtle">Verdediging inclusief muur · Kolonisten apart</p>
+ ${row('Militair budget',Math.round(share*100)+'%')}${row('Streefreserve',Math.round(reserve*100)+'%')}
+ <div class="pk-mission-box">${safeText(m.note)}</div>
+ <h3>Lopende opdrachten</h3>
+ ${m.jobs.map(j=>row(BLD[j.slot].name+' · '+forces[j.id].name+(j.level?' '+j.level:'')+(j.left?' × '+j.left:''),timer(j.end))).join('')||'<p class="subtle">Geen lopende opdrachten.</p>'}
+ ${m.jobs.some(j=>j.left)?'<p class="subtle">Bij training loopt de timer tot de volgende eenheid.</p>':''}
+ <h3>Garnizoen en onderzoek</h3>
+ ${forceIds.map(id=>row(forces[id].name,m.done[id]?fmt(m.units[id])+(m.levels[id]?' · Smederij '+m.levels[id]:''):m.jobs.some(j=>j.slot==='academy'&&j.id===id)?'In onderzoek':'Niet onderzocht')).join('')}`;
+}
+
 function advanceKingdoms(t){
  for(const k of state.world.kingdoms){
-  if(t<=k.last)continue;
+  // Catch up a pre-military save under the previous rules only.
+  const active=!!k.military;
+  if(active&&t<=k.last)continue;
+  let plan=active?doctrine(k):null;
+  const share=plan?.share||0;
   let rates=npcRates(k);
   while(k.last<t){
-   const end=Math.min(t,k.next,k.queue?.end??Infinity);
-   for(const r of RES)k.stock[r]=Math.max(0,Math.min(npcCap(k,r),k.stock[r]+rates[r]*(end-k.last)/3600000));
+   const end=Math.min(t,k.next,k.queue?.end??Infinity,nextMilitary(k));
+   for(const r of RES){
+    const gain=rates[r]*(end-k.last)/3600000;
+    k.stock[r]=Math.max(0,Math.min(npcCap(k,r),k.stock[r]+gain));
+    if(active)k.military.credit[r]=Math.min(k.stock[r],k.military.credit[r]+Math.max(0,gain)*share);
+   }
    k.last=end;
-   if(k.queue&&end===k.queue.end){npcFinish(k,k.queue);rates=npcRates(k);}
+   if(k.queue&&end===k.queue.end){npcFinish(k,k.queue);rates=npcRates(k);if(active)plan=doctrine(k);}
+   if(active&&end===nextMilitary(k)){finishOrders(k);rates=npcRates(k);}
    if(end===k.next){
     const reason=k.queue?'Bouw loopt · '+k.queue.label+' '+k.queue.next:npcDecide(k,rates);
-    k.history.unshift({time:end,reason});k.history.length=Math.min(5,k.history.length);
+    const action=active?militaryDecision(k,rates,plan):'';
+    k.history.unshift({time:end,reason:action?reason+' · '+action:reason});k.history.length=Math.min(5,k.history.length);
     k.next+=DECISION_MS;
-    if(reason==='Alle niveaus bereikt')k.next+=Math.floor((t-end)/DECISION_MS)*DECISION_MS;
+    // Skip redundant idle decisions only, retaining the most recent five.
+    if(active&&!k.military.jobs.length&&!k.military.note.startsWith('Spaart')&&(k.queue||reason==='Alle niveaus bereikt')){
+     const stop=Math.min(t,k.queue?.end??Infinity);
+     k.next+=Math.max(0,Math.floor((stop-k.next)/DECISION_MS)-5)*DECISION_MS;
+    }
+    if(!active&&reason==='Alle niveaus bereikt')k.next+=Math.floor((t-end)/DECISION_MS)*DECISION_MS;
    }
   }
+  if(!active)enlist(k);
  }
 }
 // Public standings never expose hidden coordinates, orders or military information.
@@ -1598,13 +1748,14 @@ function showKing(i){
  const timer=t=>`<b data-timer-end="${t}">${clockTime(t-now())}</b>`;
  const row=(name,value)=>`<div class="stat">${name}<b>${value}</b></div>`;
  modal(`<button class="small-btn" id="npc-list">‹ Alle koninkrijken</button>
- <div id="king-view" data-index="${i}" data-change="${Math.min(k.next,k.queue?.end??Infinity)}">
+ <div id="king-view" data-index="${i}" data-change="${Math.min(k.next,k.queue?.end??Infinity,nextMilitary(k))}">
  <h2>${safeText(k.ruler)} · ${safeText(k.name)}</h2>
  <p class="subtle">Hoofdstad (${k.q} | ${k.r}) · Populatie ${fmt(residents(k))}</p>
  <div class="pk-mission-box">${k.queue?safeText(k.queue.label)+' '+k.queue.next+' · '+timer(k.queue.end):safeText(k.history[0]?.reason||'Nog geen bouwopdracht')}
  <br>Volgend besluit over ${timer(k.next)}</div>
  <h3>Voorraad en productie</h3>
  ${RES.map(r=>row(ICON[r]+' '+TYPES[r].resource,`<span data-stock="${r}">${fmt(k.stock[r])}</span> / ${fmt(npcCap(k,r))} · ${rates[r]>=0?'+':''}${fmt(rates[r])}/u`)).join('')}
+ ${armyOverview(k,row,timer)}
  <h3>Laatste beslissingen</h3>${k.history.map(h=>`<p class="subtle"><span data-ago="${h.time}">${clockTime(now()-h.time)}</span> geleden · ${safeText(h.reason)}</p>`).join('')||'<p>Nog geen beslissingen.</p>'}
  <h3>Persoonlijkheid</h3>${TRAITS.map((n,j)=>row(n,k.traits[j])).join('')}
  <h3>Velden</h3>${RES.map(r=>row(TYPES[r].name,k.fields.filter(f=>f.type===r).map(f=>f.level).join(' · '))).join('')}
